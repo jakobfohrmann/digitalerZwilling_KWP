@@ -1,5 +1,7 @@
 """Gebäudedaten laden, cachen und Energiebilanz berechnen."""
 
+import json
+import os
 from pathlib import Path
 from typing import Optional, Tuple, List
 
@@ -7,7 +9,9 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from shared.paths import COMPUTE_OUTPUTS
+from shared.paths import COMPUTE_OUTPUTS, VISUALIZE_DIR
+
+GPKG_EXPORT_COLUMNS_FILE = VISUALIZE_DIR / "gpkg_export_columns.json"
 from energy.calculator import create_energie_instanzen, get_default_energy_parameters
 from typology.loader import load_gebaeudetypologie
 from shared.helpers import baujahr_to_baualtersklasse, find_matching_referenz_and_gebaeude, scale_energie_values, ENERGIE_SPALTEN
@@ -97,3 +101,34 @@ def get_preferred_sim_value(record: dict, base_col: str):
         if pd.notna(v):
             return v
     return record.get(base_col)
+
+
+# --- GPKG-Export ---
+
+def load_gpkg_export_column_names() -> List[str]:
+    """Spaltenliste für Webbrowser-GPKG-Export; Datei editierbar ohne Codeänderung."""
+    if GPKG_EXPORT_COLUMNS_FILE.is_file():
+        with open(GPKG_EXPORT_COLUMNS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return [str(x) for x in data]
+        if isinstance(data, dict) and isinstance(data.get("columns"), list):
+            return [str(x) for x in data["columns"]]
+    return []
+
+
+def build_export_geodataframe(gdf: gpd.GeoDataFrame, requested_columns: List[str]) -> gpd.GeoDataFrame:
+    """Reduziert gdf auf gewünschte Attribute + Geometrie."""
+    geo_name = gdf.geometry.name
+    attr_requested = [c for c in requested_columns if c not in ("geom", "geometry")]
+    present_attrs = [c for c in attr_requested if c in gdf.columns]
+    if present_attrs:
+        return gdf[present_attrs + [geo_name]].copy()
+    return gdf[[geo_name]].copy()
+
+
+def normalize_export_download_stem(basename: str) -> str:
+    base = os.path.splitext(basename)[0]
+    if base.lower().endswith("_export"):
+        return base
+    return f"{base}_export"

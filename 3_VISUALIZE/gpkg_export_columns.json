@@ -1,0 +1,23 @@
+[
+  "lod1_gml_id",
+  "geom",
+  "AGS",
+  "OI",
+  "GFK",
+  "baujahr",
+  "baualtersklasse",
+  "gebaeudetyp",
+  "bezugsflaeche",
+  "anzahl_geschosse",
+  "dach_hoehe_m",
+  "trauf_hoehe_m",
+  "denkmalschutz",
+  "g_QH",
+  "g_QH_saniert",
+  "g_QH_sim_klima",
+  "g_QH_sim_saniert",
+  "ga_qH",
+  "ga_qH_saniert",
+  "ga_qH_sim_klima",
+  "ga_qH_sim_saniert"
+]

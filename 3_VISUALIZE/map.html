@@ -382,9 +382,9 @@
 <body>
     <!-- Sidebar -->
     <div id="sidebar">
-        <h1>Heizwärmebedarf im Pilotgebiet Mockau</h1>
-        <p style="font-size: 14px; color: #5a8fb8; margin-bottom: 20px;">
-            Approximative Darstellung mithilfe von Gebäudetypologie
+        <h1>Web-basierter Prototyp: Approximation des Heizwärmebedarfes</h1>
+        <p style="font-size: 12px; color: #5a8fb8; margin-bottom: 20px;">
+            entwickelt von Jakob Fohrmann
         </p>
         
         <h2>Layer-Auswahl</h2>
@@ -513,7 +513,15 @@
         <button class="parameter-edit-button" id="klima-simulate-btn" style="margin-top: 10px; background: #16a085;">
             Klima simulieren
         </button>
-        
+
+        <h2>Export</h2>
+        <button type="button" id="export-gpkg-btn" class="btn btn-primary" style="width:100%; margin-top:10px; font-size:12px; padding:8px;">
+            GPKG exportieren
+        </button>
+        <button type="button" id="export-csv-btn" class="btn btn-secondary" style="width:100%; margin-top:6px; font-size:12px; padding:8px;">
+            CSV exportieren
+        </button>
+
     </div>
     
     <!-- Map Container -->
@@ -1325,6 +1333,75 @@
 
         document.getElementById('klima-simulate-btn').addEventListener('click', runKlimaSimulation);
         document.getElementById('klima-scenario').addEventListener('change', populateKlimaYears);
+
+        async function downloadGpkgExport() {
+            if (!selectedDataFile) {
+                alert('Kein Datensatz zum Exportieren gewählt.');
+                return;
+            }
+            const loading = document.getElementById('loading');
+            loading.textContent = 'Erzeuge GPKG-Export...';
+            loading.classList.add('active');
+            try {
+                const params = new URLSearchParams({ filename: selectedDataFile });
+                const res = await fetch(`/api/export-gpkg?${params.toString()}`);
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    alert('Export fehlgeschlagen: ' + (err.error || res.statusText));
+                    return;
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const m = cd.match(/filename="([^"]+)"/);
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = m ? m[1] : 'export.gpkg';
+                a.click();
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                alert('Export fehlgeschlagen: ' + e.message);
+            } finally {
+                loading.textContent = 'Lade Daten...';
+                loading.classList.remove('active');
+            }
+        }
+
+        async function downloadCsvExport() {
+            if (!selectedDataFile) {
+                alert('Kein Datensatz zum Exportieren gewählt.');
+                return;
+            }
+            const loading = document.getElementById('loading');
+            loading.textContent = 'Erzeuge CSV-Export...';
+            loading.classList.add('active');
+            try {
+                const params = new URLSearchParams({ filename: selectedDataFile });
+                const res = await fetch(`/api/export-csv?${params.toString()}`);
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    alert('Export fehlgeschlagen: ' + (err.error || res.statusText));
+                    return;
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const m = cd.match(/filename="([^"]+)"/);
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = m ? m[1] : 'export.csv';
+                a.click();
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                alert('Export fehlgeschlagen: ' + e.message);
+            } finally {
+                loading.textContent = 'Lade Daten...';
+                loading.classList.remove('active');
+            }
+        }
+
+        document.getElementById('export-gpkg-btn').addEventListener('click', downloadGpkgExport);
+        document.getElementById('export-csv-btn').addEventListener('click', downloadCsvExport);
         document.getElementById('spez-scenario-select').addEventListener('change', function() {
             activeSpezScenario = this.value;
             if (activeLayerType === 'spez_waermebedarf') {

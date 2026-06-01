@@ -1,13 +1,19 @@
-"""Routen für Gebäudedaten, Layer und Statistiken."""
+"""Routen für Gebäudedaten, Layer, Statistiken und GPKG-Export."""
 
+import os
+import tempfile
+
+import geopandas as gpd
 import pandas as pd
-from flask import Blueprint, jsonify, request, render_template
+from flask import Blueprint, jsonify, request, render_template, Response
 
 from climate.loader import load_climate_solar_scenarios
 from services.data_service import (
     buildings_data, current_data_filename,
     load_data, list_gpkg_in_outputs, get_preferred_sim_value,
+    load_gpkg_export_column_names, build_export_geodataframe, normalize_export_download_stem,
 )
+from shared.paths import COMPUTE_OUTPUTS
 from services.color_service import (
     prepare_geojson_for_layer, normalize_spez_scenario, get_spez_waermebedarf_value,
     get_spez_scenario_availability, get_color_for_waermebedarf, get_color_for_gebaeudetyp,
@@ -139,6 +145,121 @@ def get_building(building_id: str):
             'waermebedarf': float(g_qh_sim) if pd.notna(g_qh_sim) else (float(row['g_QH']) if pd.notna(row.get('g_QH')) else None),
         })
     except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@buildings_bp.route('/api/export-gpkg', methods=['GET'])
+def export_gpkg():
+    """Liefert die aktuelle GPKG gefiltert nach gpkg_export_columns.json als Download."""
+    try:
+        requested = load_gpkg_export_column_names()
+        if not requested:
+            return jsonify({'error': 'Keine Export-Spalten konfiguriert. Bitte 3_VISUALIZE/gpkg_export_columns.json befüllen.'}), 400
+
+        filename = str(request.args.get('filename', '')).strip()
+        if not filename:
+            if ds.buildings_data is None:
+                load_data()
+            if not ds.current_data_filename:
+                return jsonify({'error': 'Keine Quelldatei geladen'}), 400
+            filename = ds.current_data_filename
+
+        allowed = set(list_gpkg_in_outputs())
+        if filename not in allowed:
+            return jsonify({'error': f'Datei nicht erlaubt oder nicht gefunden: {filename}'}), 404
+
+        gpkg_path = os.path.join(str(COMPUTE_OUTPUTS), filename)
+        if not os.path.isfile(gpkg_path):
+            return jsonify({'error': f'GeoPackage nicht gefunden: {filename}'}), 404
+
+        if filename == ds.current_data_filename and ds.buildings_data is not None:
+            gdf = ds.buildings_data
+        else:
+            gdf = gpd.read_file(gpkg_path)
+
+        export_gdf = build_export_geodataframe(gdf, requested)
+        download_name = f"{normalize_export_download_stem(filename)}.gpkg"
+
+        fd, tmp_path = tempfile.mkstemp(suffix=".gpkg")
+        os.close(fd)
+        try:
+            export_gdf.to_file(tmp_path, driver="GPKG", layer="export")
+            with open(tmp_path, "rb") as f:
+                raw = f.read()
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+        return Response(
+            raw,
+            mimetype="application/geopackage+sqlite3",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"',
+                "Content-Length": str(len(raw)),
+            },
+        )
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        import traceback
+        print(f"Fehler bei GPKG-Export: {traceback.format_exc()}")
+        return jsonify({'error': str(e)}), 500
+
+
+@buildings_bp.route('/api/export-csv', methods=['GET'])
+def export_csv():
+    """Liefert die aktuelle GPKG gefiltert nach gpkg_export_columns.json als CSV-Download (Geometrie als WKT)."""
+    try:
+        requested = load_gpkg_export_column_names()
+        if not requested:
+            return jsonify({'error': 'Keine Export-Spalten konfiguriert. Bitte 3_VISUALIZE/gpkg_export_columns.json befüllen.'}), 400
+
+        filename = str(request.args.get('filename', '')).strip()
+        if not filename:
+            if ds.buildings_data is None:
+                load_data()
+            if not ds.current_data_filename:
+                return jsonify({'error': 'Keine Quelldatei geladen'}), 400
+            filename = ds.current_data_filename
+
+        allowed = set(list_gpkg_in_outputs())
+        if filename not in allowed:
+            return jsonify({'error': f'Datei nicht erlaubt oder nicht gefunden: {filename}'}), 404
+
+        gpkg_path = os.path.join(str(COMPUTE_OUTPUTS), filename)
+        if not os.path.isfile(gpkg_path):
+            return jsonify({'error': f'GeoPackage nicht gefunden: {filename}'}), 404
+
+        if filename == ds.current_data_filename and ds.buildings_data is not None:
+            gdf = ds.buildings_data
+        else:
+            gdf = gpd.read_file(gpkg_path)
+
+        export_gdf = build_export_geodataframe(gdf, requested)
+        download_name = f"{normalize_export_download_stem(filename)}.csv"
+
+        df = export_gdf.copy()
+        geo_col = df.geometry.name
+        df[geo_col] = df[geo_col].apply(lambda g: g.wkt if g is not None else None)
+        df = df.rename(columns={geo_col: 'geometry_wkt'})
+
+        csv_bytes = df.to_csv(index=False).encode('utf-8')
+
+        return Response(
+            csv_bytes,
+            mimetype="text/csv",
+            headers={
+                "Content-Disposition": f'attachment; filename="{download_name}"',
+                "Content-Length": str(len(csv_bytes)),
+            },
+        )
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        import traceback
+        print(f"Fehler bei CSV-Export: {traceback.format_exc()}")
         return jsonify({'error': str(e)}), 500
 
 
