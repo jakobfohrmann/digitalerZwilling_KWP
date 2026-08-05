@@ -1,19 +1,16 @@
 """Routen für Klima- und Sanierungssimulationen."""
 
-import os
 import traceback
 
-import geopandas as gpd
 from flask import Blueprint, jsonify, request
 
-from shared.paths import COMPUTE_OUTPUTS
 from sanierung import (
     load_sanierung_assumptions, save_sanierung_assumptions,
     normalize_sanierung_assumption, apply_sanierung_simulation,
     get_available_sanierungszyklen,
 )
 from climate.simulator import apply_klima_simulation
-from services.data_service import pick_gpkg_from_outputs
+from services.data_service import load_data
 from services.scenario_service import (
     load_klima_assumptions, save_klima_assumptions, normalize_klima_assumption,
     upsert_assumption, build_simulation_output_filename,
@@ -66,31 +63,29 @@ def klima_assumptions():
 def sanierung_simulate():
     try:
         data = request.json or {}
-        input_filename = data.get('input_filename') or ds.current_data_filename
-        if not input_filename:
-            _, input_filename = pick_gpkg_from_outputs()
-
-        gpkg_path = os.path.join(str(COMPUTE_OUTPUTS), input_filename)
-        if not os.path.isfile(gpkg_path):
-            return jsonify({'error': f'GeoPackage nicht in computing_outputs: {input_filename}'}), 404
+        if ds.buildings_data is None:
+            load_data()
 
         assumption = _resolve_sanierung_assumption(data)
         if isinstance(assumption, tuple):
             return assumption
 
-        gdf = gpd.read_file(gpkg_path)
+        base_table = ds.current_data_filename or "buildings"
+        gdf = ds.buildings_data.copy()
         gdf, stats = apply_sanierung_simulation(gdf, assumption, energy_params=ds.energy_parameters)
 
-        output_filename = build_simulation_output_filename(input_filename, 'sanierung')
-        os.makedirs(COMPUTE_OUTPUTS, exist_ok=True)
-        out_path = os.path.join(str(COMPUTE_OUTPUTS), output_filename)
-        gdf.to_file(out_path, driver='GPKG')
+        output_table = build_simulation_output_filename(base_table, 'sanierung')
+        from shared.db import get_engine
+        engine = get_engine()
+        if gdf.geometry.name != "geom":
+            gdf = gdf.rename_geometry("geom")
+        gdf.to_postgis(output_table, engine, if_exists="replace", index=False)
 
         ds.buildings_data = gdf
-        ds.current_data_filename = output_filename
+        ds.current_data_filename = output_table
 
-        return jsonify({'message': 'Sanierungssimulation abgeschlossen', 'input_file': input_filename,
-                        'output_file': output_filename, 'statistics': stats, 'assumption_used': assumption})
+        return jsonify({'message': 'Sanierungssimulation abgeschlossen', 'input_file': base_table,
+                        'output_file': output_table, 'statistics': stats, 'assumption_used': assumption})
     except Exception as e:
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
@@ -99,32 +94,30 @@ def sanierung_simulate():
 def klima_simulate():
     try:
         data = request.json or {}
-        input_filename = data.get('input_filename') or ds.current_data_filename
-        if not input_filename:
-            _, input_filename = pick_gpkg_from_outputs()
-
-        gpkg_path = os.path.join(str(COMPUTE_OUTPUTS), input_filename)
-        if not os.path.isfile(gpkg_path):
-            return jsonify({'error': f'GeoPackage nicht in computing_outputs: {input_filename}'}), 404
+        if ds.buildings_data is None:
+            load_data()
 
         assumption = _resolve_klima_assumption(data)
         if isinstance(assumption, tuple):
             return assumption
 
-        gdf = gpd.read_file(gpkg_path)
+        base_table = ds.current_data_filename or "buildings"
+        gdf = ds.buildings_data.copy()
         gdf, stats = apply_klima_simulation(gdf, scenario=assumption['scenario'],
                                              year=assumption['year'], energy_params=ds.energy_parameters)
 
-        output_filename = build_simulation_output_filename(input_filename, 'klima')
-        os.makedirs(COMPUTE_OUTPUTS, exist_ok=True)
-        out_path = os.path.join(str(COMPUTE_OUTPUTS), output_filename)
-        gdf.to_file(out_path, driver='GPKG')
+        output_table = build_simulation_output_filename(base_table, 'klima')
+        from shared.db import get_engine
+        engine = get_engine()
+        if gdf.geometry.name != "geom":
+            gdf = gdf.rename_geometry("geom")
+        gdf.to_postgis(output_table, engine, if_exists="replace", index=False)
 
         ds.buildings_data = gdf
-        ds.current_data_filename = output_filename
+        ds.current_data_filename = output_table
 
-        return jsonify({'message': 'Klima-Simulation abgeschlossen', 'input_file': input_filename,
-                        'output_file': output_filename, 'statistics': stats, 'assumption_used': assumption})
+        return jsonify({'message': 'Klima-Simulation abgeschlossen', 'input_file': base_table,
+                        'output_file': output_table, 'statistics': stats, 'assumption_used': assumption})
     except Exception as e:
         return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
