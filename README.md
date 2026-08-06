@@ -2,6 +2,23 @@
 
 Dieses Tool berechnet den Heizwärmebedarf von Wohngebäuden auf Basis von Geodaten und stellt die Ergebnisse interaktiv im Browser dar. Klimaszenarien und Sanierungsannahmen können direkt in der Oberfläche simuliert werden.
 
+## Grundlage
+
+Dieses Tool ist die softwaretechnische Umsetzung und Weiterentwicklung der 
+methodischen Ansätze aus der Dissertation von **Dr.-Ing. Maria Gröger**:
+
+> Gröger, M. (2016). *Systemintegrierte Analyse konkurrierender 
+> Energieversorgungsoptionen auf kommunaler Ebene – ein modellbasierter 
+> Ansatz*. Dissertation, Universität Leipzig, Wirtschaftswissenschaftliche 
+> Fakultät.
+
+Die zugrunde liegenden Modelle zur Wärmebedarfsberechnung wurden im Rahmen 
+dieser Bachelorarbeit in eine interaktive Webanwendung überführt und um 
+folgende Punkte erweitert:
+
+- eine spezifische Methodik für Klima- und Sanierungsszenarien
+- die Datengrundlage für die zentralen Modellparameter
+- eine Geodatenpipeline (ETL-Prozess), über welche diese Daten für den Import in das Modell ermöglicht wird. 
 ---
 
 ## Voraussetzungen
