@@ -127,7 +127,7 @@ def add_energiebilanz_to_gebaeude(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 def process_gebaeude_with_energiebilanz(input_filename: Optional[str] = None) -> Optional[gpd.GeoDataFrame]:
     """
     Lädt Gebäude aus ETL und fügt Energiebilanzwerte hinzu.
-    
+
     Args:
         input_filename: Optionaler Name einer Eingabedatei.
                        Wenn None, wird automatisch die zuletzt geänderte .gpkg-Datei
@@ -158,29 +158,25 @@ def process_gebaeude_with_energiebilanz(input_filename: Optional[str] = None) ->
     except Exception as e:
         print(f"Fehler beim Einlesen der Datei: {e}")
         return None
-    
-    # Prüfe benötigte Spalten
+
     required_cols = ["gebaeudetyp", "baujahr", "bezugsflaeche"]
     missing_cols = [col for col in required_cols if col not in gdf.columns]
     if missing_cols:
         print(f"Fehler: Folgende Spalten fehlen: {missing_cols}")
         return None
-    
-    # Füge Energiebilanzwerte hinzu
+
     gdf = add_energiebilanz_to_gebaeude(gdf)
-    
-    # Speichere erweiterte Datei (basierend auf tatsächlich gewählter Input-Datei)
+
     base_name = gpkg_path.stem
-    # Entferne "_erweitert" falls vorhanden, füge "_mit_energiebilanz" hinzu
     if base_name.endswith('_erweitert'):
-        base_name = base_name[:-10]  # Entferne "_erweitert"
+        base_name = base_name[:-10]
     output_filename = f'{base_name}_mit_energiebilanz.gpkg'
 
     COMPUTE_OUTPUTS.mkdir(parents=True, exist_ok=True)
     output_path = COMPUTE_OUTPUTS / output_filename
     gdf.to_file(str(output_path), driver="GPKG")
     print(f"\n✓ GeoPackage mit Energiebilanzwerten gespeichert: {output_path}")
-    
+
     return gdf
 
 

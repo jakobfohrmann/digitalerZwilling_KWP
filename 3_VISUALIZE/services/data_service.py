@@ -3,13 +3,14 @@
 import json
 import os
 from pathlib import Path
-from typing import Optional, Tuple, List
+from typing import Optional, List
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from sqlalchemy import text
 
-from shared.paths import COMPUTE_OUTPUTS, VISUALIZE_DIR
+from shared.paths import VISUALIZE_DIR
 
 GPKG_EXPORT_COLUMNS_FILE = VISUALIZE_DIR / "gpkg_export_columns.json"
 from energy.calculator import create_energie_instanzen, get_default_energy_parameters
@@ -22,46 +23,41 @@ current_data_filename: Optional[str] = None
 energy_parameters = get_default_energy_parameters()
 
 
-def pick_gpkg_from_outputs(explicit_basename: Optional[str] = None) -> Tuple[str, str]:
-    """Wählt eine GeoPackage-Datei aus COMPUTE_OUTPUTS (neueste, falls mehrere)."""
-    out_dir = Path(COMPUTE_OUTPUTS)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    if explicit_basename:
-        path = out_dir / explicit_basename
-        if not path.is_file():
-            raise FileNotFoundError(f"GeoPackage nicht gefunden: {path}")
-        return str(path.resolve()), explicit_basename
-
-    candidates = sorted(out_dir.glob("*.gpkg"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not candidates:
-        raise FileNotFoundError(f"Kein .gpkg in {out_dir}. Bitte compute_main ausführen.")
-    if len(candidates) > 1:
-        names = ", ".join(c.name for c in candidates[:5])
-        print(f"[INFO] Mehrere GPKG gefunden ({names}) — verwende: {candidates[0].name}")
-    return str(candidates[0].resolve()), candidates[0].name
+def _get_engine():
+    from shared.db import get_engine
+    return get_engine()
 
 
-def list_gpkg_in_outputs() -> List[str]:
-    """Gibt alle .gpkg-Dateien aus COMPUTE_OUTPUTS zurück (neueste zuerst)."""
-    out_dir = Path(COMPUTE_OUTPUTS)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    return [p.name for p in sorted(out_dir.glob("*.gpkg"), key=lambda p: p.stat().st_mtime, reverse=True)]
+def list_available_tables() -> List[str]:
+    """Gibt alle Gebäude-Tabellen aus PostGIS zurück."""
+    try:
+        engine = _get_engine()
+        with engine.connect() as conn:
+            rows = conn.execute(text(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' "
+                "AND table_type = 'BASE TABLE' "
+                "AND table_name NOT IN ('spatial_ref_sys') "
+                "ORDER BY table_name"
+            ))
+            return [row[0] for row in rows]
+    except Exception:
+        return []
 
 
-def load_data(input_filename: Optional[str] = None) -> gpd.GeoDataFrame:
-    """Lädt Gebäude-GPKG und aktualisiert den globalen Cache."""
+def load_data(table: str = "buildings") -> gpd.GeoDataFrame:
+    """Lädt Gebäude aus PostGIS und aktualisiert den globalen Cache."""
     global buildings_data, current_data_filename
 
-    gpkg_path, basename = pick_gpkg_from_outputs(explicit_basename=input_filename)
-    gdf = gpd.read_file(gpkg_path)
-    print(f"[OK] {len(gdf)} Gebäude geladen: {gpkg_path}")
+    engine = _get_engine()
+    gdf = gpd.read_postgis(f'SELECT * FROM "{table}"', engine, geom_col="geom")
+    print(f"[OK] {len(gdf)} Gebäude geladen aus PostGIS {table}")
 
     if 'baujahr' in gdf.columns and 'baualtersklasse' not in gdf.columns:
         gdf['baualtersklasse'] = gdf['baujahr'].apply(baujahr_to_baualtersklasse)
 
     buildings_data = gdf
-    current_data_filename = basename
+    current_data_filename = table
     return gdf
 
 
@@ -106,7 +102,7 @@ def get_preferred_sim_value(record: dict, base_col: str):
 # --- GPKG-Export ---
 
 def load_gpkg_export_column_names() -> List[str]:
-    """Spaltenliste für Webbrowser-GPKG-Export; Datei editierbar ohne Codeänderung."""
+    """Spaltenliste für Webbrowser-Export; Datei editierbar ohne Codeänderung."""
     if GPKG_EXPORT_COLUMNS_FILE.is_file():
         with open(GPKG_EXPORT_COLUMNS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -127,8 +123,8 @@ def build_export_geodataframe(gdf: gpd.GeoDataFrame, requested_columns: List[str
     return gdf[[geo_name]].copy()
 
 
-def normalize_export_download_stem(basename: str) -> str:
-    base = os.path.splitext(basename)[0]
+def normalize_export_download_stem(table_name: str) -> str:
+    base = os.path.splitext(table_name)[0]
     if base.lower().endswith("_export"):
         return base
     return f"{base}_export"

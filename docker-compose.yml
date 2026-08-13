@@ -1,21 +1,30 @@
 name: digitalerZwilling_KWP
 
 services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: eneka
+      POSTGRES_USER: eneka
+      POSTGRES_PASSWORD: eneka
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
   web:
     image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
     pull_policy: always
     ports:
-      - "5555:8000"
+      - "127.0.0.1:5555:8000"
     restart: unless-stopped
     container_name: digitalerzwilling_kwp
+    environment:
+      DATABASE_URL: postgresql://eneka:eneka@db:5432/eneka
     env_file:
       - path: .env
         required: false
-    volumes:
-      - ./computing_outputs:/app/2_COMPUTE/computing_outputs
-    networks:
-      - web
+    depends_on:
+      - db
 
-networks:
-  web:
-    external: true
+volumes:
+  pgdata:

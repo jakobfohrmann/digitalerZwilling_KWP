@@ -5,6 +5,8 @@
   "OI",
   "GFK",
   "baujahr",
+  "baujahr_quelle",
+  "baujahr_zensus_gewicht",
   "baualtersklasse",
   "gebaeudetyp",
   "bezugsflaeche",

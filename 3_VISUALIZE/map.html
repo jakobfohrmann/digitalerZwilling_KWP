@@ -514,13 +514,6 @@
             Klima simulieren
         </button>
 
-        <h2>Export</h2>
-        <button type="button" id="export-gpkg-btn" class="btn btn-primary" style="width:100%; margin-top:10px; font-size:12px; padding:8px;">
-            GPKG exportieren
-        </button>
-        <button type="button" id="export-csv-btn" class="btn btn-secondary" style="width:100%; margin-top:6px; font-size:12px; padding:8px;">
-            CSV exportieren
-        </button>
 
     </div>
     
@@ -530,6 +523,10 @@
     <div id="data-file-selector">
         <label for="data-file-select">Aktiver Layer-Datensatz (GPKG)</label>
         <select id="data-file-select"></select>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+            <button type="button" id="export-gpkg-btn" class="btn btn-primary" style="flex:1; font-size:11px; padding:6px 4px;">GPKG</button>
+            <button type="button" id="export-csv-btn" class="btn btn-secondary" style="flex:1; font-size:11px; padding:6px 4px;">CSV</button>
+        </div>
     </div>
     
     <!-- Legend Container - Fixed in bottom left corner -->
