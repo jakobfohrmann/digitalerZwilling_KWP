@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """
-ETL-Schritt 4: Baujahr und Denkmalschutz aus Flächendenkmal (optional) und Zensus-Gitter (Baualtersklassen).
+ETL-Schritt 4: Baujahr und Denkmalschutz aus Flächendenkmal (optional), Zensus-Gitter
+(Baualtersklassen) und Nearest-Neighbor-Fallback.
 
 Datenquellen (Standardpfade relativ zum Projektroot):
 - input/flaechendenkmal/*.gpkg — erstes GPKG alphabetisch; fehlt die Datei oder der Ordner ist leer → Flächendenkmal wird übersprungen
 - input/zensus_baualtersklassen/ — bevorzugt zensus_baualter.gpkg, sonst erstes *.gpkg
 
-Priorität: Flächendenkmal (ext_dat → Jahr, denkmalschutz), danach Zensus-Gitter-Häufigkeiten; verbleibende baujahr bleiben leer.
+Priorität: (1) Flächendenkmal (ext_dat → Jahr, denkmalschutz), (2) Zensus-Gitter-Häufigkeiten
+(stochastischer Klassen-Draw je Gitterzelle), (3) Nearest-Neighbor (Baujahr des räumlich
+nächstgelegenen Gebäudes mit bekanntem Baujahr). Jede Zuweisung wird in der Spalte
+`baujahr_quelle` markiert ("flaechendenkmal" / "zensus" / "nearest_neighbor"); bei Zensus-
+Herkunft enthält `baujahr_zensus_gewicht` die normierte Wahrscheinlichkeit der gezogenen
+Klasse. Nur wenn im gesamten Datensatz kein einziges Gebäude ein bekanntes Baujahr hat,
+bleibt baujahr/baujahr_quelle leer.
 
 Eingabe: Standard erste *_schritt3.gpkg unter output/output_step3/
 Ausgabe: Standard output/output_step4/<Basis>_schritt4.gpkg
@@ -15,6 +22,7 @@ Beispiele:
   python etl_schritt4_baujahr.py
   python etl_schritt4_baujahr.py output/output_step3/gebaeude_leipzig_schritt3.gpkg
   python etl_schritt4_baujahr.py --no-gitter
+  python etl_schritt4_baujahr.py --no-nearest-neighbor
 """
 
 from __future__ import annotations
@@ -199,6 +207,8 @@ def assign_baujahr_and_denkmalschutz(gdf_gebaeude, gdf_flaechen):
     if "denkmalschutz" not in gdf_gebaeude.columns:
         gdf_gebaeude["denkmalschutz"] = False
         print("Spalte 'denkmalschutz' erstellt", file=sys.stderr)
+    if "baujahr_quelle" not in gdf_gebaeude.columns:
+        gdf_gebaeude["baujahr_quelle"] = None
 
     print("Extrahiere Jahre aus Flächendenkmal-Daten …", file=sys.stderr)
     gdf_flaechen = gdf_flaechen.copy()
@@ -226,6 +236,7 @@ def assign_baujahr_and_denkmalschutz(gdf_gebaeude, gdf_flaechen):
                     gdf_gebaeude.loc[idx, "denkmalschutz"] = True
                     if not has_baujahr:
                         gdf_gebaeude.loc[idx, "baujahr"] = extracted_year
+                        gdf_gebaeude.loc[idx, "baujahr_quelle"] = "flaechendenkmal"
                         denkmal_count += 1
                     break
 
@@ -246,6 +257,10 @@ def assign_baujahr_from_gitter(gdf_gebaeude, gpkg_gitter_path: str | None = None
     if "baujahr" not in gdf_gebaeude.columns:
         gdf_gebaeude["baujahr"] = np.nan
         print("Spalte 'baujahr' erstellt", file=sys.stderr)
+    if "baujahr_quelle" not in gdf_gebaeude.columns:
+        gdf_gebaeude["baujahr_quelle"] = None
+    if "baujahr_zensus_gewicht" not in gdf_gebaeude.columns:
+        gdf_gebaeude["baujahr_zensus_gewicht"] = np.nan
 
     if not gpkg_gitter_path or not os.path.isfile(gpkg_gitter_path):
         print(
@@ -391,9 +406,12 @@ def assign_baujahr_from_gitter(gdf_gebaeude, gpkg_gitter_path: str | None = None
         probs = np.array(probs)
         probs = probs / probs.sum()
 
-        gewaehlte_klasse = np.random.choice(klassen, p=probs)
+        chosen_idx = np.random.choice(len(klassen), p=probs)
+        gewaehlte_klasse = klassen[chosen_idx]
         baujahr = baujahr_mittelwerte[gewaehlte_klasse]
         gdf_gebaeude.loc[idx, "baujahr"] = baujahr
+        gdf_gebaeude.loc[idx, "baujahr_quelle"] = "zensus"
+        gdf_gebaeude.loc[idx, "baujahr_zensus_gewicht"] = probs[chosen_idx]
         gitter_count += 1
 
         if ist_eindeutig:
@@ -420,14 +438,56 @@ def assign_baujahr_from_gitter(gdf_gebaeude, gpkg_gitter_path: str | None = None
     return gdf_gebaeude
 
 
+def assign_baujahr_nearest_neighbor(gdf_gebaeude):
+    """
+    Weist verbleibenden Gebäuden ohne Baujahr das Baujahr des räumlich nächstgelegenen
+    Gebäudes mit bekanntem Baujahr zu (rein geometrisch, ohne Gemeindegrenzen-Beschränkung).
+    """
+    if "baujahr_quelle" not in gdf_gebaeude.columns:
+        gdf_gebaeude["baujahr_quelle"] = None
+
+    missing_idx = gdf_gebaeude.index[gdf_gebaeude["baujahr"].isna()]
+    if len(missing_idx) == 0:
+        return gdf_gebaeude
+
+    known = gdf_gebaeude.loc[gdf_gebaeude["baujahr"].notna(), ["geometry", "baujahr"]]
+    if len(known) == 0:
+        print(
+            "Nearest-Neighbor: kein Gebäude mit bekanntem Baujahr vorhanden — überspringe.",
+            file=sys.stderr,
+        )
+        return gdf_gebaeude
+
+    print(
+        f"Nearest-Neighbor: suche Baujahr für {len(missing_idx)} Gebäude …",
+        file=sys.stderr,
+    )
+    nearest = gpd.sjoin_nearest(
+        gdf_gebaeude.loc[missing_idx, ["geometry"]],
+        known,
+        how="left",
+        distance_col="_nn_dist_m",
+    )
+    nearest = nearest[~nearest.index.duplicated(keep="first")]
+
+    gdf_gebaeude.loc[nearest.index, "baujahr"] = nearest["baujahr"]
+    gdf_gebaeude.loc[nearest.index, "baujahr_quelle"] = "nearest_neighbor"
+
+    nn_count = int(nearest["baujahr"].notna().sum())
+    print(f"{nn_count} Gebäude: Baujahr vom nächsten Nachbarn übernommen", file=sys.stderr)
+
+    return gdf_gebaeude
+
+
 def create_baujahr(
     gdf,
     gpkg_flaechen_path: str | None = None,
     gpkg_gitter_path: str | None = None,
     use_gitter: bool = True,
+    use_nearest_neighbor: bool = True,
 ):
     """
-    Priorität: Flächendenkmal, dann Gitter, verbleibend leer.
+    Priorität: Flächendenkmal, dann Gitter, dann Nearest-Neighbor, verbleibend leer.
 
     gpkg_flaechen_path None: kein Flächendenkmal (Ordner leer oder nicht angegeben) — still übersprungen.
     """
@@ -437,6 +497,10 @@ def create_baujahr(
     if "denkmalschutz" not in gdf.columns:
         gdf["denkmalschutz"] = False
         print("Spalte 'denkmalschutz' erstellt", file=sys.stderr)
+    if "baujahr_quelle" not in gdf.columns:
+        gdf["baujahr_quelle"] = None
+    if "baujahr_zensus_gewicht" not in gdf.columns:
+        gdf["baujahr_zensus_gewicht"] = np.nan
 
     gdf_flaechen = gpd.GeoDataFrame()
 
@@ -467,6 +531,9 @@ def create_baujahr(
 
     if use_gitter:
         gdf = assign_baujahr_from_gitter(gdf, gpkg_gitter_path)
+
+    if use_nearest_neighbor:
+        gdf = assign_baujahr_nearest_neighbor(gdf)
 
     missing_mask = gdf["baujahr"].isna()
     missing_count = int(missing_mask.sum())
@@ -539,6 +606,11 @@ def main() -> int:
         action="store_true",
         help="Keine Baujahrschätzung aus Zensus-Gitter",
     )
+    ap.add_argument(
+        "--no-nearest-neighbor",
+        action="store_true",
+        help="Keine Baujahrschätzung per Nearest-Neighbor für verbleibend leere Gebäude",
+    )
     args = ap.parse_args()
 
     in_path = _resolve_input_schritt3(args.input_gpkg)
@@ -582,6 +654,7 @@ def main() -> int:
         gpkg_flaechen_path=flaechen_path,
         gpkg_gitter_path=zensus_path,
         use_gitter=not args.no_gitter,
+        use_nearest_neighbor=not args.no_nearest_neighbor,
     )
 
     out_path = args.output or _default_output_path(in_path)
