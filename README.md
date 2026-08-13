@@ -80,6 +80,28 @@ Danach die App im Browser öffnen: **[http://127.0.0.1:5001](http://127.0.0.1:50
 
 ---
 
+## Deployment: lokal berechnete Daten in die Server-DB pushen
+
+Die App kann statt lokaler Dateien auch aus PostGIS lesen (`docker-compose.yml`, Service `db`).
+Ein Redeploy des `web`-Images (`docker compose pull && up -d`) überschreibt die DB **nicht** —
+sie liegt in einem eigenen Docker-Volume (`pgdata`).
+
+Um nach einer lokalen Neuberechnung die aktuellen GPKGs aus `2_COMPUTE/computing_outputs/` in
+die Server-DB zu übernehmen, ohne Dateien manuell hin- und herzukopieren:
+
+```bash
+scripts/push_to_db_remote.sh user@server --force
+```
+
+SSH-Port-Forwarding ist auf dem Server per sshd-Hardening deaktiviert, daher kein Tunnel:
+Das Skript kopiert die GPKGs per `scp` in ein Import-Verzeichnis auf dem Server und führt
+`push_to_db.py` dort in einem Einweg-Container aus, der im selben Docker-Netzwerk wie der
+`db`-Service hängt (`docker compose run`) — bestehende Tabellen werden mit `--force` ersetzt.
+Details und Konfigurationsoptionen (Stack-Verzeichnis, `DEPLOY_SSH_TARGET` als Alternative
+zum Positionsargument) stehen im Skript-Kopf.
+
+---
+
 ## Funktionen der Web-App
 
 - Karte mit Wärmebedarf, spezifischem Wärmebedarf, Gebäudetyp und Baualtersklasse
