@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
 """
-ETL-Schritt 3: Schätzt Dachhöhe und Traufhöhe aus LOD1-Attributen und Gebäudefußabdruck.
+ETL-Schritt 3: Ermittelt Dachhöhe und Traufhöhe je Gebäude — bevorzugt geometrisch aus LOD2,
+sonst geschätzt aus LOD1-Attributen und Gebäudefußabdruck.
 
-Annahmen (vereinfachtes Satteldach-Modell, EPSG:25833 = Meter):
-- lod1_measuredHeight_m = Höhe bis zur First / Gebäudemaximum (typisch LOD1).
-- lod1_Dachneigung = Neigungswinkel in Grad.
-- Kürzere Seite des minimum rotated bounding rectangle = Traufbreite; First parallel zur längeren Seite.
-  Dachhöhe (First über Traufe) = (Traufbreite/2) * tan(α).
-- trauf_hoehe_m = measuredHeight_m - dach_hoehe_m.
-- Klassifikation **zuerst** über numerischen ``lod1_roofType``-Code (wenn parsebar): 1000 = Flachdach → dach_hoehe_m = 0, trauf_hoehe_m = Höhe (Neigung wird ignoriert).
-- Anderer bekannter Code (≠ 1000) → geneigtes Dachmodell aus Neigung + MBR (der Code hat Vorrang vor Neigungs-Heuristik).
-- Ohne parsebaren ``lod1_roofType``-Code: nur noch Neigung < 0,5° als Flachdach-Näherung → dach_hoehe_m = 0, trauf_hoehe_m = Höhe; sonst Satteldach-Formel.
+Höhenquelle (Spalte ``hoehe_quelle``), Priorität:
+1. **LOD2-Geometrie** (``lod2_traufhoehe_m``/``lod2_firsthoehe_m``, falls in Schritt 1 gejoint
+   und plausibel): "Dach wegschneiden" — Traufhöhe = min(Z RoofSurface) − min(Z GroundSurface),
+   Firsthöhe = max(Z RoofSurface) − min(Z GroundSurface) (siehe
+   ``input/lod2/preprocessing_lod2_sachsen.py``). Deutlich präziser als die LOD1-Schätzung,
+   aber nur verfügbar, wo LOD2-Kacheln heruntergeladen wurden. → ``hoehe_quelle = "lod2_geometrie"``.
+2. **LOD1-Schätzung** (vereinfachtes Satteldach-Modell, EPSG:25833 = Meter), sonst:
+   - lod1_measuredHeight_m = Höhe bis zur First / Gebäudemaximum (typisch LOD1).
+   - lod1_Dachneigung = Neigungswinkel in Grad.
+   - Kürzere Seite des minimum rotated bounding rectangle = Traufbreite; First parallel zur längeren Seite.
+     Dachhöhe (First über Traufe) = (Traufbreite/2) * tan(α).
+   - trauf_hoehe_m = measuredHeight_m - dach_hoehe_m.
+   - Klassifikation **zuerst** über numerischen ``lod1_roofType``-Code (wenn parsebar): 1000 = Flachdach → dach_hoehe_m = 0, trauf_hoehe_m = Höhe (Neigung wird ignoriert).
+   - Anderer bekannter Code (≠ 1000) → geneigtes Dachmodell aus Neigung + MBR (der Code hat Vorrang vor Neigungs-Heuristik).
+   - Ohne parsebaren ``lod1_roofType``-Code: nur noch Neigung < 0,5° als Flachdach-Näherung → dach_hoehe_m = 0, trauf_hoehe_m = Höhe; sonst Satteldach-Formel.
+   → ``hoehe_quelle = "lod1_schaetzung"``.
+
 - anzahl_geschosse — geschätzte **Anzahl oberirdischer Geschosse** aus ``trauf_hoehe_m`` (Annahme ~3 m Geschosshöhe: ``round(trauf/3)``, mindestens 1 bei trauf > 0).
 - bezugsflaeche = **georeferenzierte Fußabdruckfläche** (größtes Polygon, m²) × **anzahl_geschosse** × 0.85 (Kenngröße für Folge-Rechnungen).
 
@@ -40,6 +49,9 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 COL_H = "lod1_measuredHeight_m"
 COL_RT = "lod1_roofType"
 COL_DN = "lod1_Dachneigung"
+COL_LOD2_TRAUF = "lod2_traufhoehe_m"
+COL_LOD2_FIRST = "lod2_firsthoehe_m"
+COL_HOEHE_QUELLE = "hoehe_quelle"
 COL_BEZUGS = "bezugsflaeche"
 COL_ANZAHL_GESCHOSSE = "anzahl_geschosse"
 # AdV/ALKIS u. ä.: 1000 = Flachdach (vgl. lod1_roofType)
@@ -213,6 +225,18 @@ def _row_dach_trauf(geom: BaseGeometry, h_m: float | None, rt, dn_raw) -> tuple[
     return _apply_dach_plausibility(dach, trauf, hf)
 
 
+def _lod2_dach_trauf(trauf_raw, first_raw) -> tuple[float, float] | None:
+    """LOD2-Geometrie verwenden, wenn plausibel (Traufhöhe > 0, First >= Traufe); sonst None."""
+    trauf = _parse_float_maybe(trauf_raw)
+    if trauf is None or trauf <= 0:
+        return None
+    first = _parse_float_maybe(first_raw)
+    if first is not None and first < trauf:
+        return None
+    dach = (first - trauf) if first is not None else 0.0
+    return dach, trauf
+
+
 def _pick_layer(gpkg_path: str, layer: str | None) -> str | None:
     if layer:
         return layer
@@ -269,27 +293,47 @@ def main() -> int:
             )
             return 1
 
+    has_lod2 = COL_LOD2_TRAUF in gdf.columns
+
     dach_list: list[float | None] = []
     trauf_list: list[float | None] = []
+    quelle_list: list[str | None] = []
     anzahl_geschosse_list: list[float | None] = []
     bezugs_list: list[float | None] = []
 
     for _, row in gdf.iterrows():
-        h = _parse_float_maybe(row.get(COL_H))
-        rt = row.get(COL_RT) if COL_RT in gdf.columns else None
-        dn = row.get(COL_DN)
         geom = row.geometry
-        dach, trauf = _row_dach_trauf(geom, h, rt, dn)
+        lod2_result = (
+            _lod2_dach_trauf(row.get(COL_LOD2_TRAUF), row.get(COL_LOD2_FIRST))
+            if has_lod2
+            else None
+        )
+        if lod2_result is not None:
+            dach, trauf = lod2_result
+            quelle = "lod2_geometrie"
+        else:
+            h = _parse_float_maybe(row.get(COL_H))
+            rt = row.get(COL_RT) if COL_RT in gdf.columns else None
+            dn = row.get(COL_DN)
+            dach, trauf = _row_dach_trauf(geom, h, rt, dn)
+            quelle = "lod1_schaetzung" if trauf is not None else None
         dach_list.append(dach)
         trauf_list.append(trauf)
+        quelle_list.append(quelle)
         if trauf is None or (isinstance(trauf, float) and math.isnan(trauf)):
             anzahl_g = None
         else:
             tf = float(trauf)
             if tf > 0:
-                # -1 Korrektur: Traufhöhe schließt Erdgeschoss ein, das im
-                # Heizwärmebedarf-Modell als Keller/Sockel gilt (vgl. Scanergy-Vergleich)
-                anzahl_g = max(1, int(round(tf / GESCHOSS_HOEHE_ANNAHME_M)) - 1)
+                if quelle == "lod2_geometrie":
+                    # Keine -1-Korrektur: LOD2-Traufhöhe ist geometrisch ab echtem
+                    # Gelände (GroundSurface) gemessen, ohne den Keller/Sockel-Bias
+                    # der LOD1-Schätzung.
+                    anzahl_g = max(1, int(round(tf / GESCHOSS_HOEHE_ANNAHME_M)))
+                else:
+                    # -1 Korrektur: Traufhöhe schließt Erdgeschoss ein, das im
+                    # Heizwärmebedarf-Modell als Keller/Sockel gilt (vgl. Scanergy-Vergleich)
+                    anzahl_g = max(1, int(round(tf / GESCHOSS_HOEHE_ANNAHME_M)) - 1)
             else:
                 anzahl_g = 0
         anzahl_geschosse_list.append(float(anzahl_g) if anzahl_g is not None else float("nan"))
@@ -303,6 +347,7 @@ def main() -> int:
     gdf = gdf.copy()
     gdf["dach_hoehe_m"] = dach_list
     gdf["trauf_hoehe_m"] = trauf_list
+    gdf[COL_HOEHE_QUELLE] = quelle_list
     gdf[COL_ANZAHL_GESCHOSSE] = anzahl_geschosse_list
     gdf[COL_BEZUGS] = bezugs_list
 
@@ -317,8 +362,12 @@ def main() -> int:
         for t in trauf_list
         if t is not None and not (isinstance(t, float) and math.isnan(t))
     )
+    n_lod2 = quelle_list.count("lod2_geometrie")
+    n_lod1 = quelle_list.count("lod1_schaetzung")
     print(
-        f"Traufhöhe: {len(gdf)} Gebäude, {n_ok} mit geschätzter trauf_hoehe_m | {out_path} (Layer: {layer_out})",
+        f"Traufhöhe: {len(gdf)} Gebäude, {n_ok} mit trauf_hoehe_m "
+        f"(davon {n_lod2} aus LOD2-Geometrie, {n_lod1} aus LOD1-Schätzung) | "
+        f"{out_path} (Layer: {layer_out})",
         file=sys.stderr,
     )
     return 0

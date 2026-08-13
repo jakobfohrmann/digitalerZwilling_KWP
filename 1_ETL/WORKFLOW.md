@@ -6,12 +6,13 @@ Die genauen Produktnamen und Downloadpfade auf [Geodaten Sachsen](https://www.ge
 
 ## Überblick: Preprocessing und Hauptpipeline
 
-**Zwei Preprocessing-Schritte** können (oder sollten) die Eingaben vorbereiten, **bevor** die **fünf ETL-Hauptschritte** laufen. Sie sind thematisch getrennt:
+**Drei Preprocessing-Schritte** können (oder sollten) die Eingaben vorbereiten, **bevor** die **fünf ETL-Hauptschritte** laufen. Sie sind thematisch getrennt:
 
 | Vorbereitung | Skript | Zweck |
 |--------------|--------|--------|
 | **1 – Gemeinde / AGS** | `input/grundkarte_liegenschaftskataster/preprocess_filter_gemeinde.py` | Gebäudeanzahl auf die gewählte Gemeinde bzw. den gewählten Ort in Sachsen beschränken (Filter über **AGS**). Ausgabe z. B. nach `input/gpkg_filtered/` oder `input/grundkarte_liegenschaftskataster/gpkg_filtered/`. |
 | **2 – Zensus Baualter** | `input/zensus_baualtersklassen/preprocess_zensus_baualter.py` | Zensusdaten so aufbereiten, dass sie in **ETL-Schritt 4** zur Ermittlung der Baujahre genutzt werden können (CSV → GPKG mit Gitter-Polygonen). |
+| **3 – LOD2 Traufhöhe (optional)** | `input/lod2/preprocessing_lod2_sachsen.py` | LOD2-CityGML → GPKG mit geometrisch berechneter Trauf-/Firsthöhe je Gebäude ("Dach wegschneiden": min/max Z der RoofSurface minus min Z der GroundSurface). Wird von **ETL-Schritt 1** automatisch gejoint, wenn `input/lod2/lod2_traufhoehe.gpkg` existiert; **ETL-Schritt 3** nutzt sie dann als präzisere Quelle statt der LOD1-Schätzung. Optional, da LOD2-Kacheln nicht für jede Gemeinde vorliegen (Bezug über [GeoSN-Batchdownload](https://www.geodaten.sachsen.de/batch-download-4719.html), Produkt „3D-Stadtmodell LoD2 CityGML"). |
 
 **Hauptpipeline** (Gebäude-GPKG weiterverarbeiten, in der Regel der Reihe nach):
 
@@ -38,6 +39,7 @@ pip install -r requirements.txt
 
 1. Auf **Geodaten Sachsen** die **Liegenschafts-/Gebäude-Vektordatei** (typischerweise GeoPackage) beziehen → nach `input/gpkg_raw/` legen.
 2. Die **LOD1-CityGML**-Datei(en) für den Ausschnitt herunterladen → nach `input/lod1/` legen (nur die `.gml` direkt in diesem Ordner; Unterordner mit Zusatzdateien werden nicht automatisch mitgelesen).
+3. Optional: **LOD2-CityGML**-Kacheln (Produkt „3D-Stadtmodell LoD2 CityGML" im [GeoSN-Batchdownload](https://www.geodaten.sachsen.de/batch-download-4719.html)) je Gemeinde nach `input/lod2/<Gemeinde>/` legen, dann **Vorbereitung 3** ausführen.
 
 ## Vorbereitung 1: Gebäude nach AGS filtern (Preprocessing)
 
@@ -67,6 +69,18 @@ python input/zensus_baualtersklassen/preprocess_zensus_baualter.py
 
 Details (CRS EPSG:3035, `--bbox`, `--boundary`) siehe Docstring im Skript.
 
+## Vorbereitung 3: LOD2-Traufhöhe (Preprocessing, optional, für ETL-Schritt 1+3)
+
+Skript: **`input/lod2/preprocessing_lod2_sachsen.py`**
+
+Liest alle `input/lod2/<Gemeinde>/*.gml` (LOD2-CityGML, je Gemeinde ein Unterordner analog zu `input/lod1/`) und berechnet je Gebäude die **Traufhöhe** und **Firsthöhe** geometrisch aus den `RoofSurface`-/`GroundSurface`-Koordinaten ("Dach wegschneiden", identisches Verfahren wie im Energiezwilling-Projekt für Leipzig — siehe `CLAUDE.md`). Ausgabe: `input/lod2/lod2_traufhoehe.gpkg`.
+
+```bash
+python input/lod2/preprocessing_lod2_sachsen.py
+```
+
+**ETL-Schritt 1** joint diese Datei automatisch (per größter Schnittfläche), wenn sie existiert — sonst wird der LOD2-Join ohne Abbruch übersprungen. **ETL-Schritt 3** nutzt die resultierenden `lod2_traufhoehe_m`/`lod2_firsthoehe_m`-Spalten dann als präzisere Höhenquelle statt der LOD1-Schätzung (siehe dort).
+
 ## ETL-Schritt 1: Räumlichen Join ausführen
 
 Skript: **`etl_schritt1_spatial_join.py`**
@@ -88,6 +102,8 @@ python etl_schritt1_spatial_join.py --csv
 
 Aus den LOD1-Attributen entstehen u. a. Spalten mit Präfix `lod1_` (z. B. `lod1_measuredHeight_m`, `lod1_roofType`); Gebäudefunktion bleibt über **GFK** in der GPKG-Eingabe. Außerdem `lod1_intersection_area_m2`.
 
+Existiert `input/lod2/lod2_traufhoehe.gpkg` (siehe **Vorbereitung 3**), wird zusätzlich automatisch ein zweiter Join durchgeführt (ebenfalls größte Schnittfläche) — Spalten mit Präfix `lod2_` (u. a. `lod2_traufhoehe_m`, `lod2_firsthoehe_m`, `lod2_intersection_area_m2`). Fehlt die Datei, wird dieser Teil ohne Abbruch übersprungen.
+
 ## ETL-Schritt 2: Optional nach GFK filtern (z. B. nur Wohngebäude)
 
 Skript: **`etl_schritt2_filter_gebaeudefunktion.py`**
@@ -103,14 +119,15 @@ python etl_schritt2_filter_gebaeudefunktion.py
 python etl_schritt2_filter_gebaeudefunktion.py output/output_step1/gebaeude_leipzig_schritt1.gpkg
 ```
 
-## ETL-Schritt 3: Dachhöhe und Traufhöhe schätzen
+## ETL-Schritt 3: Dachhöhe und Traufhöhe ermitteln
 
 Skript: **`etl_schritt3_hoehe_flaeche_geschosse.py`**
 
-- **Eingaben:** `lod1_measuredHeight_m`, `lod1_Dachneigung`, optional `lod1_roofType`; plus **Gebäudegeometrie** (Fußabdruck, für Trauf-/Dachmodell und Flächen).
+- **Eingaben:** bevorzugt `lod2_traufhoehe_m`/`lod2_firsthoehe_m` (falls in Schritt 1 gejoint und plausibel), sonst `lod1_measuredHeight_m`, `lod1_Dachneigung`, optional `lod1_roofType`; plus **Gebäudegeometrie** (Fußabdruck, für Trauf-/Dachmodell und Flächen).
 - **Neue Spalten:**
-  - **`dach_hoehe_m`**, **`trauf_hoehe_m`** — vereinfachtes Satteldach bzw. Flachdach (siehe Docstring im Skript).
-  - **`anzahl_geschosse`** — geschätzte **Anzahl oberirdischer Geschosse** aus `trauf_hoehe_m` (Annahme ~3 m Geschosshöhe, siehe Docstring); wird in **ETL-Schritt 5** für die Gebäudetyp-Regeln genutzt.
+  - **`dach_hoehe_m`**, **`trauf_hoehe_m`** — aus LOD2-Geometrie ("Dach wegschneiden") oder, falls nicht verfügbar, vereinfachtes Satteldach- bzw. Flachdach-Modell aus LOD1 (siehe Docstring im Skript).
+  - **`hoehe_quelle`** — `"lod2_geometrie"` oder `"lod1_schaetzung"` (bzw. leer, wenn keine Höhe ermittelbar war).
+  - **`anzahl_geschosse`** — geschätzte **Anzahl oberirdischer Geschosse** aus `trauf_hoehe_m` (Annahme ~3 m Geschosshöhe, siehe Docstring). Bei `hoehe_quelle = "lod1_schaetzung"` gilt weiterhin die **-1-Korrektur** (Traufhöhe schließt Erdgeschoss/Sockel-Bias der LOD1-Schätzung ein); bei `"lod2_geometrie"` **ohne** -1-Korrektur, da die LOD2-Traufhöhe bereits geometrisch ab echtem Gelände gemessen ist. Wird in **ETL-Schritt 5** für die Gebäudetyp-Regeln genutzt.
   - **`bezugsflaeche`** — **größtes Polygon** der Geometrie (Fußabdruckfläche in m² im CRS) × **`anzahl_geschosse`** × **0.85** (Kenngröße); dient als einheitliche Bezugsgröße für spätere Auswertungen.
 - **Eingabe-Datei:** Standard: erste `*_schritt2.gpkg` unter `output/output_step2/` (alternativ Pfad als Argument).
 - **Ausgabe:** `output/output_step3/<Basis>_schritt3.gpkg`.

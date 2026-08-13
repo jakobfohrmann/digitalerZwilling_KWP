@@ -11,6 +11,13 @@ Eingabe-GPKG ohne ``--gpkg``: zuerst ``input/gpkg_filtered/``, dann
 Fußabdruck GML: horizontale Ringfläche mit min. Z in lod1Solid (wie zuvor).
 
 CityGML-Attribute: bldg-Kinder von bldg:Building bzw. Generics (int/doubleAttribute).
+
+Optional: zusätzlicher Join mit vorverarbeiteten LOD2-Trauf-/Firsthöhen
+(``input/lod2/lod2_traufhoehe.gpkg``, siehe
+``input/lod2/preprocessing_lod2_sachsen.py``) — analog per größter
+Schnittfläche, liefert Spalten mit Präfix ``lod2_``. Fehlt die Datei, wird
+dieser Teil ohne Abbruch übersprungen (LOD2 ist nicht für jede Gemeinde
+verfügbar/heruntergeladen).
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ GEN = "{http://www.opengis.net/citygml/generics/1.0}"
 DEFAULT_CRS = "EPSG:25833"
 
 GML_ATTR_PREFIX = "lod1_"
+LOD2_ATTR_PREFIX = "lod2_"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -110,6 +118,60 @@ def _resolve_gpkg_path(explicit: str | None) -> str | None:
             file=sys.stderr,
         )
     return cands[0] if cands else None
+
+
+def _resolve_lod2_gpkg_path(explicit: str | None) -> str | None:
+    """Standard: input/lod2/lod2_traufhoehe.gpkg (Ausgabe von preprocessing_lod2_sachsen.py)."""
+    if explicit:
+        return explicit if os.path.isfile(explicit) else None
+    default_path = os.path.join(SCRIPT_DIR, "input", "lod2", "lod2_traufhoehe.gpkg")
+    return default_path if os.path.isfile(default_path) else None
+
+
+def _join_largest_intersection(
+    left_gdf: gpd.GeoDataFrame,
+    right_gdf: gpd.GeoDataFrame,
+    area_col: str,
+    join: str = "left",
+) -> gpd.GeoDataFrame:
+    """Pro Zeile in left_gdf das right_gdf-Polygon mit der größten Schnittfläche anhängen."""
+    left = left_gdf.reset_index(drop=True)
+    left["_row"] = range(len(left))
+    right = right_gdf.reset_index(drop=True)
+    if left.crs is not None:
+        right = right.to_crs(left.crs)
+
+    joined = gpd.sjoin(left, right, how=join, predicate="intersects")
+    if join == "inner" and joined.empty:
+        return joined
+
+    areas: list[float] = []
+    for _, row in joined.iterrows():
+        if pd.isna(row.get("index_right")):
+            areas.append(float("nan"))
+            continue
+        gr = int(row["index_right"])
+        g0 = left.geometry.iloc[int(row["_row"])]
+        g1 = right.geometry.iloc[gr]
+        try:
+            areas.append(g0.intersection(g1).area)
+        except Exception:
+            areas.append(float("nan"))
+    joined = joined.assign(**{area_col: areas})
+
+    best = joined.sort_values(area_col, ascending=False, na_position="last").drop_duplicates(
+        subset=["_row"], keep="first"
+    )
+    drop_cols = [c for c in ("index_right", "index_left", "_row") if c in best.columns]
+    out = best.drop(columns=drop_cols, errors="ignore").copy()
+    for c in list(out.columns):
+        if c.startswith("geometry_") and c != "geometry":
+            out = out.drop(columns=[c], errors="ignore")
+    if not isinstance(out, gpd.GeoDataFrame):
+        out = gpd.GeoDataFrame(out, geometry="geometry", crs=left.crs)
+    else:
+        out.set_crs(left.crs, allow_override=True, inplace=True)
+    return out
 
 
 def _default_gpkg_output_path(gpkg_input_path: str) -> str:
@@ -218,6 +280,12 @@ def main() -> int:
         "input/grundkarte_liegenschaftskataster/gpkg_filtered/, sonst input/gpkg_raw/)",
     )
     ap.add_argument("--gpkg-layer", default=None, help="Layer-Name der Eingabe-GPKG (optional)")
+    ap.add_argument(
+        "--lod2",
+        default=None,
+        help="Pfad zur vorverarbeiteten LOD2-Trauf-/Firsthöhen-GPKG (Standard: "
+        "input/lod2/lod2_traufhoehe.gpkg, falls vorhanden; sonst wird dieser Join übersprungen)",
+    )
     ap.add_argument(
         "-o",
         "--output",
@@ -361,6 +429,25 @@ def main() -> int:
         gpkg_gdf = gpd.GeoDataFrame(gpkg_gdf, geometry="geometry", crs=bldg.crs)
     else:
         gpkg_gdf.set_crs(bldg.crs, allow_override=True, inplace=True)
+
+    lod2_path = _resolve_lod2_gpkg_path(args.lod2)
+    n_lod2_hit = 0
+    if lod2_path:
+        lod2_raw_layers = gpd.list_layers(lod2_path).name.values
+        lod2_layers = [n for n in lod2_raw_layers if not str(n).startswith(("gpkg_", "rtree_"))]
+        lod2_gdf = gpd.read_file(lod2_path, layer=lod2_layers[0] if lod2_layers else None)
+        lod2_ia_col = f"{LOD2_ATTR_PREFIX}intersection_area_m2"
+        gpkg_gdf = _join_largest_intersection(gpkg_gdf, lod2_gdf, lod2_ia_col, join="left")
+        n_lod2_hit = int(gpkg_gdf[lod2_ia_col].notna().sum())
+        print(
+            f"LOD2-GPKG: {lod2_path} | mit LOD2-Treffer: {n_lod2_hit}",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "LOD2-GPKG nicht gefunden (input/lod2/lod2_traufhoehe.gpkg) — Join übersprungen (optional).",
+            file=sys.stderr,
+        )
 
     sort_key = next((c for c in ("fid", "id") if c in gpkg_gdf.columns), None)
     if sort_key:

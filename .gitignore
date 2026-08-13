@@ -18,6 +18,9 @@ env/
 1_ETL/input/lod1/**/*.gml
 1_ETL/input/lod1/**/*.zip
 1_ETL/input/lod1/**/*.csv
+# LOD2 (analog, in allen Gemeinde-Unterordnern)
+1_ETL/input/lod2/**/*.gml
+1_ETL/input/lod2/**/*.zip
 1_ETL/input/zensus_baualtersklassen/*.csv
 1_ETL/output/*
 !1_ETL/output/.gitkeep
