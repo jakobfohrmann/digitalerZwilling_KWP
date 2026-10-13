@@ -1,0 +1,33 @@
+# Analog zu EnergieZwilling_github/.gitlab-ci.yml: kein docker:dind (Tarulos
+# Runner hat ein festes network_mode, dadurch loest der "docker"-DNS-Alias des
+# dind-Service nicht auf), kein Komodo. Build + Deploy per SSH direkt gegen
+# den bereits laufenden rootless-Docker-Context auf dem Server, mit je einem
+# auf genau den Stack-Ordner beschraenkten Key (forced command in
+# authorized_keys).
+workflow:
+  rules:
+    - if: '$CI_SERVER_HOST == "git.tarulo.de"'
+    - when: never
+
+stages:
+  - build_and_push
+  - deploy
+
+.tarulo-ssh-job:
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache openssh-client
+
+build_and_push:
+  stage: build_and_push
+  extends: .tarulo-ssh-job
+  script:
+    - cp "$TARULO_BUILD_SSH_KEY" /tmp/k && chmod 600 /tmp/k
+    - ssh -i /tmp/k -p 53863 -o StrictHostKeyChecking=accept-new jaki@ssh.tarulo.de true
+
+deploy:
+  stage: deploy
+  extends: .tarulo-ssh-job
+  script:
+    - cp "$TARULO_DEPLOY_SSH_KEY" /tmp/k && chmod 600 /tmp/k
+    - ssh -i /tmp/k -p 53863 -o StrictHostKeyChecking=accept-new jaki@ssh.tarulo.de true
