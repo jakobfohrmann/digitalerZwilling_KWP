@@ -18,6 +18,7 @@ RUN pip install --no-cache-dir -r requirements.txt flask gunicorn numpy
 # Application code
 COPY . .
 
-# Flask app entrypoint: 3_VISUALIZE/app.py -> app:app
-WORKDIR /app/3_VISUALIZE
-CMD ["gunicorn", "-b", "0.0.0.0:8000", "app:app", "--workers=2", "--threads=4", "--timeout=120"]
+# Zwei Dienste aus demselben Image (siehe docker-compose.yml: Services 'web' und
+# 'dashboard' überschreiben command/working_dir jeweils) -- Standard-CMD bleibt die
+# Visualize-App für Abwärtskompatibilität, falls der Container ohne compose gestartet wird.
+CMD ["gunicorn", "-b", "0.0.0.0:8000", "--chdir", "3_VISUALIZE", "app:app", "--workers=2", "--threads=4", "--timeout=120"]

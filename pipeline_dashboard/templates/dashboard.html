@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>ENEKA Karl — Pipeline-Dashboard</title>
+<style>
+    :root {
+        --bg: #f4f5f7; --panel: #ffffff; --border: #dfe3e8; --ink: #1c2530; --muted: #6b7684;
+        --blue: #2f5f82; --green: #1f8a4c; --red: #c0392b; --grey: #a6adb6; --orange: #b8860b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--ink); }
+    header { padding: 16px 24px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: baseline; }
+    header h1 { margin: 0; font-size: 1.3rem; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 0.85rem; }
+    header nav a { color: var(--blue); text-decoration: none; font-size: 0.85rem; margin-left: 16px; }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 20px 24px 60px; }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; margin-bottom: 20px; }
+    section h2 { margin: 0 0 14px; font-size: 1.05rem; }
+    .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
+    .field label { color: var(--muted); }
+    .field input, .field select, .field textarea {
+        padding: 7px 10px; border: 1px solid var(--border); border-radius: 5px; font-size: 0.9rem; min-width: 200px;
+    }
+    .field.checkbox { flex-direction: row; align-items: center; gap: 6px; }
+    .field.checkbox input { width: auto; }
+    button { cursor: pointer; border: none; border-radius: 5px; padding: 8px 16px; font-size: 0.88rem; background: var(--blue); color: #fff; }
+    button.secondary { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    button.danger { background: var(--red); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Node-Graph */
+    .graph-scroll { overflow-x: auto; padding: 10px 0; }
+    .graph { display: flex; align-items: center; min-width: max-content; }
+    .node {
+        flex: 0 0 auto; width: 150px; padding: 10px 12px; border-radius: 6px; border: 2px solid var(--grey);
+        background: #fafbfc; font-size: 0.78rem; text-align: center; position: relative; transition: border-color .2s, background .2s;
+    }
+    .node .label { font-weight: 600; margin-bottom: 4px; }
+    .node .state { color: var(--muted); font-size: 0.72rem; }
+    .connector { flex: 0 0 24px; height: 2px; background: var(--grey); }
+    .node.pending { border-color: var(--grey); }
+    .node.running { border-color: var(--blue); background: #eaf1f6; animation: pulse 1.2s infinite; }
+    .node.success { border-color: var(--green); background: #eaf7ee; }
+    .node.failed { border-color: var(--red); background: #fbeaea; }
+    .node.skipped { border-color: var(--grey); background: #eceef0; opacity: 0.6; }
+    .node.cancelled { border-color: var(--orange); background: #fbf3df; }
+    @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(47,95,130,0.35); } 50% { box-shadow: 0 0 0 6px rgba(47,95,130,0.0); } }
+
+    #log {
+        background: #12161b; color: #d7dde3; font-family: "SF Mono", Consolas, monospace; font-size: 0.78rem;
+        padding: 12px; border-radius: 6px; height: 280px; overflow-y: auto; white-space: pre-wrap;
+    }
+    #log .step-header { color: #7fb0d2; margin-top: 8px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; color: #fff; }
+    .pill.running { background: var(--blue); } .pill.success { background: var(--green); }
+    .pill.failed { background: var(--red); } .pill.cancelled { background: var(--orange); }
+    .pill.pending { background: var(--grey); }
+    .hint { color: var(--muted); font-size: 0.78rem; margin-top: 4px; }
+    .schedule-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .schedule-row:last-child { border-bottom: none; }
+
+    /* Upload */
+    .upload-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .dropzone {
+        border: 2px dashed var(--border); border-radius: 8px; padding: 16px; text-align: center;
+        font-size: 0.82rem; color: var(--muted); transition: border-color .15s, background .15s; cursor: pointer;
+    }
+    .dropzone.dragover { border-color: var(--blue); background: #eaf1f6; color: var(--ink); }
+    .dropzone .title { font-weight: 600; color: var(--ink); margin-bottom: 6px; font-size: 0.88rem; }
+    .dropzone .hint-text { margin-top: 6px; }
+    .dropzone input[type="text"] { width: 100%; margin-top: 8px; }
+    .dropzone .status { margin-top: 8px; font-size: 0.78rem; }
+    .dropzone .status.ok { color: var(--green); }
+    .dropzone .status.err { color: var(--red); }
+</style>
+</head>
+<body>
+<header>
+    <div>
+        <h1>ENEKA Karl — Pipeline-Dashboard</h1>
+        <p>Input-Dateien hochladen, ETL/Compute/PostGIS-Import starten, live verfolgen, planen.</p>
+    </div>
+    <nav><a id="map-link" href="#" target="_blank">→ Karte öffnen</a></nav>
+</header>
+<div class="wrap">
+
+    <section>
+        <h2>1. Input-Dateien hochladen</h2>
+        <div class="upload-grid" id="upload-grid"></div>
+    </section>
+
+    <section>
+        <h2>2. Lauf starten</h2>
+        <div class="row">
+            <div class="field">
+                <label for="pipeline-select">Pipeline</label>
+                <select id="pipeline-select"></select>
+            </div>
+            <div id="param-fields" class="row"></div>
+            <button id="start-btn" onclick="startRun()">▶ Starten</button>
+            <button id="cancel-btn" class="secondary danger" style="display:none" onclick="cancelCurrentRun()">■ Abbrechen</button>
+        </div>
+        <div id="start-error" class="hint" style="color:var(--red)"></div>
+    </section>
+
+    <section>
+        <h2>Ausführung</h2>
+        <div class="graph-scroll"><div class="graph" id="graph"></div></div>
+        <div id="log"></div>
+    </section>
+
+    <section>
+        <h2>Lauf-Historie</h2>
+        <table>
+            <thead><tr><th>ID</th><th>Pipeline</th><th>Status</th><th>Gestartet</th><th>Ausgelöst von</th></tr></thead>
+            <tbody id="runs-table"></tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>Schedules</h2>
+        <div id="schedules-list"></div>
+        <h3 style="font-size:0.9rem;margin:16px 0 8px">Neuen Schedule anlegen</h3>
+        <div class="row">
+            <div class="field">
+                <label for="sched-pipeline-select">Pipeline</label>
+                <select id="sched-pipeline-select"></select>
+            </div>
+            <div id="sched-param-fields" class="row"></div>
+            <div class="field">
+                <label for="sched-label">Label</label>
+                <input id="sched-label" placeholder="z.B. Nächtlicher Borsdorf-Lauf">
+            </div>
+            <div class="field">
+                <label for="sched-cron">Cron-Ausdruck</label>
+                <input id="sched-cron" placeholder="0 2 * * *" style="min-width:140px">
+            </div>
+            <button onclick="createSchedule()">+ Schedule anlegen</button>
+        </div>
+        <div class="hint">Format: Minute Stunde Tag Monat Wochentag — "0 2 * * *" = täglich 02:00 Uhr.</div>
+        <div id="sched-error" class="hint" style="color:var(--red)"></div>
+    </section>
+
+</div>
+
+<script>
+let PIPELINES = {};
+let currentRunId = null;
+let currentEventSource = null;
+let availableGpkgs = [];
+let availableLod1Dirs = [];
+
+async function loadAvailableGpkgs() {
+    availableGpkgs = await (await fetch('/api/etl/available-gpkgs')).json();
+}
+async function loadAvailableLod1Dirs() {
+    availableLod1Dirs = await (await fetch('/api/etl/available-lod1-dirs')).json();
+}
+
+async function loadPipelines() {
+    const res = await fetch('/api/pipelines');
+    PIPELINES = await res.json();
+    const select = document.getElementById('pipeline-select');
+    const schedSelect = document.getElementById('sched-pipeline-select');
+    select.innerHTML = '';
+    schedSelect.innerHTML = '';
+    for (const [key, cfg] of Object.entries(PIPELINES)) {
+        select.innerHTML += `<option value="${key}">${cfg.label}</option>`;
+        schedSelect.innerHTML += `<option value="${key}">${cfg.label}</option>`;
+    }
+    select.onchange = () => { renderParamFields('param-fields', select.value); renderGraph(select.value); };
+    schedSelect.onchange = () => renderParamFields('sched-param-fields', schedSelect.value);
+    renderParamFields('param-fields', select.value);
+    renderParamFields('sched-param-fields', schedSelect.value);
+    renderGraph(select.value);
+}
+
+function renderParamFields(containerId, pipelineKey) {
+    const cfg = PIPELINES[pipelineKey];
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    if (!cfg) return;
+    for (const p of cfg.params) {
+        const id = `${containerId}-${p.name}`;
+        let inputHtml;
+        if (p.type === 'file_select') {
+            const opts = p.upload_kind === 'gpkg_filtered' ? availableGpkgs : [];
+            inputHtml = opts.length > 0
+                ? `<select id="${id}">${opts.map(g => `<option value="${g}">${g}</option>`).join('')}</select>`
+                : `<input type="text" id="${id}" placeholder="z.B. input/grundkarte_liegenschaftskataster/gpkg_filtered/gebaeude_borsdorf.gpkg">`;
+        } else if (p.type === 'folder_select') {
+            inputHtml = availableLod1Dirs.length > 0
+                ? `<select id="${id}">${availableLod1Dirs.map(d => `<option value="${d}">${d}</option>`).join('')}</select>`
+                : `<input type="text" id="${id}" placeholder="z.B. input/lod1/Borsdorf">`;
+        } else if (p.type === 'checkbox') {
+            container.innerHTML += `<div class="field checkbox"><input type="checkbox" id="${id}" ${p.default ? 'checked' : ''}><label for="${id}">${p.label}</label></div>`;
+            continue;
+        } else if (p.type === 'select') {
+            inputHtml = `<select id="${id}">` +
+                p.options.map(o => `<option value="${o}" ${o === p.default ? 'selected' : ''}>${o}</option>`).join('') +
+                `</select>`;
+        } else if (p.type === 'number') {
+            inputHtml = `<input type="number" id="${id}" value="${p.default ?? ''}" min="${p.min ?? ''}" max="${p.max ?? ''}">`;
+        } else {
+            inputHtml = `<input type="text" id="${id}" placeholder="${p.placeholder ?? ''}" value="${p.default ?? ''}">`;
+        }
+        container.innerHTML += `<div class="field"><label for="${id}">${p.label}${p.required ? ' *' : ''}</label>${inputHtml}</div>`;
+    }
+}
+
+function collectParams(containerId, pipelineKey) {
+    const cfg = PIPELINES[pipelineKey];
+    const params = {};
+    for (const p of cfg.params) {
+        const el = document.getElementById(`${containerId}-${p.name}`);
+        if (!el) continue;
+        params[p.name] = p.type === 'checkbox' ? el.checked : el.value;
+    }
+    return params;
+}
+
+function renderGraph(pipelineKey, stepStates) {
+    const cfg = PIPELINES[pipelineKey];
+    const graph = document.getElementById('graph');
+    if (!cfg) { graph.innerHTML = ''; return; }
+    graph.innerHTML = cfg.steps.map((s, i) => {
+        const state = (stepStates && stepStates[i]) || 'pending';
+        const connector = i < cfg.steps.length - 1 ? '<div class="connector"></div>' : '';
+        return `<div class="node ${state}" data-step-index="${i}">
+                    <div class="label">${s.label}</div>
+                    <div class="state">${state}</div>
+                </div>${connector}`;
+    }).join('');
+}
+
+function setNodeState(stepIndex, state) {
+    const node = document.querySelector(`.node[data-step-index="${stepIndex}"]`);
+    if (!node) return;
+    node.className = `node ${state}`;
+    node.querySelector('.state').textContent = state;
+}
+
+function appendLog(stepIndex, pipelineKey, line) {
+    const log = document.getElementById('log');
+    const cfg = PIPELINES[pipelineKey];
+    const label = cfg ? cfg.steps[stepIndex].label : `Schritt ${stepIndex + 1}`;
+    if (log.dataset.lastStep !== String(stepIndex)) {
+        log.innerHTML += `<div class="step-header">— ${label} —</div>`;
+        log.dataset.lastStep = String(stepIndex);
+    }
+    const span = document.createElement('div');
+    span.textContent = line;
+    log.appendChild(span);
+    log.scrollTop = log.scrollHeight;
+}
+
+async function startRun() {
+    document.getElementById('start-error').textContent = '';
+    const pipelineKey = document.getElementById('pipeline-select').value;
+    const params = collectParams('param-fields', pipelineKey);
+
+    const res = await fetch('/api/runs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pipeline: pipelineKey, params }),
+    });
+    const data = await res.json();
+    if (data.error) {
+        document.getElementById('start-error').textContent = data.error;
+        return;
+    }
+    document.getElementById('log').innerHTML = '';
+    document.getElementById('log').dataset.lastStep = '';
+    renderGraph(pipelineKey);
+    watchRun(data.run_id, pipelineKey);
+    loadRuns();
+}
+
+async function cancelCurrentRun() {
+    if (!currentRunId) return;
+    await fetch(`/api/runs/${currentRunId}/cancel`, { method: 'POST' });
+}
+
+function watchRun(runId, pipelineKey) {
+    if (currentEventSource) currentEventSource.close();
+    currentRunId = runId;
+    document.getElementById('start-btn').disabled = true;
+    document.getElementById('cancel-btn').style.display = 'inline-block';
+
+    const es = new EventSource(`/api/runs/${runId}/stream`);
+    currentEventSource = es;
+
+    es.addEventListener('snapshot', (ev) => {
+        const run = JSON.parse(ev.data);
+        const states = {};
+        run.steps.forEach((s, i) => { states[i] = s.status; });
+        renderGraph(run.pipeline, states);
+        const log = document.getElementById('log');
+        log.innerHTML = '';
+        run.steps.forEach((s, i) => {
+            if (s.log) {
+                log.innerHTML += `<div class="step-header">— ${s.label} —</div>`;
+                log.innerHTML += s.log.split('\n').map(l => `<div>${escapeHtml(l)}</div>`).join('');
+            }
+        });
+        log.scrollTop = log.scrollHeight;
+    });
+
+    es.addEventListener('step_status', (ev) => {
+        const d = JSON.parse(ev.data);
+        setNodeState(d.step_index, d.status);
+    });
+
+    es.addEventListener('step_log', (ev) => {
+        const d = JSON.parse(ev.data);
+        appendLog(d.step_index, pipelineKey, d.line.replace(/\n$/, ''));
+    });
+
+    es.addEventListener('run_status', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.status !== 'running') finishRun();
+    });
+
+    es.addEventListener('done', () => finishRun());
+    es.addEventListener('error', () => finishRun());
+}
+
+function finishRun() {
+    if (currentEventSource) { currentEventSource.close(); currentEventSource = null; }
+    document.getElementById('start-btn').disabled = false;
+    document.getElementById('cancel-btn').style.display = 'none';
+    loadRuns();
+    refreshDropdowns();
+}
+
+function refreshDropdowns() {
+    const key = document.getElementById('pipeline-select').value;
+    Promise.all([loadAvailableGpkgs(), loadAvailableLod1Dirs()]).then(() => renderParamFields('param-fields', key));
+}
+
+function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function loadRuns() {
+    const res = await fetch('/api/runs');
+    const runs = await res.json();
+    const tbody = document.getElementById('runs-table');
+    tbody.innerHTML = runs.map(r => `
+        <tr style="cursor:pointer" onclick="reopenRun(${r.id})">
+            <td>${r.id}</td>
+            <td>${(PIPELINES[r.pipeline] || {}).label || r.pipeline}</td>
+            <td><span class="pill ${r.status}">${r.status}</span></td>
+            <td>${r.started_at}</td>
+            <td>${r.triggered_by}</td>
+        </tr>`).join('');
+}
+
+function reopenRun(runId) {
+    fetch(`/api/runs/${runId}`).then(r => r.json()).then(run => {
+        document.getElementById('pipeline-select').value = run.pipeline;
+        renderParamFields('param-fields', run.pipeline);
+        watchRun(runId, run.pipeline);
+    });
+}
+
+async function loadSchedules() {
+    const res = await fetch('/api/schedules');
+    const schedules = await res.json();
+    const list = document.getElementById('schedules-list');
+    if (schedules.length === 0) {
+        list.innerHTML = '<div class="hint">Noch keine Schedules angelegt.</div>';
+        return;
+    }
+    list.innerHTML = schedules.map(s => `
+        <div class="schedule-row">
+            <div>
+                <strong>${s.label || '(ohne Label)'}</strong> — ${(PIPELINES[s.pipeline] || {}).label || s.pipeline}
+                <div class="hint">Cron: ${s.cron_expr} · zuletzt gelaufen: ${s.last_run_at || 'noch nie'}</div>
+            </div>
+            <div>
+                <button class="secondary" onclick="toggleSchedule(${s.id})">${s.enabled ? 'Pausieren' : 'Aktivieren'}</button>
+                <button class="secondary danger" onclick="deleteSchedule(${s.id})">Löschen</button>
+            </div>
+        </div>`).join('');
+}
+
+async function createSchedule() {
+    document.getElementById('sched-error').textContent = '';
+    const pipelineKey = document.getElementById('sched-pipeline-select').value;
+    const params = collectParams('sched-param-fields', pipelineKey);
+    const label = document.getElementById('sched-label').value;
+    const cron_expr = document.getElementById('sched-cron').value;
+
+    const res = await fetch('/api/schedules', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pipeline: pipelineKey, params, label, cron_expr }),
+    });
+    const data = await res.json();
+    if (data.error) {
+        document.getElementById('sched-error').textContent = data.error;
+        return;
+    }
+    document.getElementById('sched-label').value = '';
+    document.getElementById('sched-cron').value = '';
+    loadSchedules();
+}
+
+async function toggleSchedule(id) {
+    await fetch(`/api/schedules/${id}/toggle`, { method: 'POST' });
+    loadSchedules();
+}
+
+async function deleteSchedule(id) {
+    await fetch(`/api/schedules/${id}`, { method: 'DELETE' });
+    loadSchedules();
+}
+
+// --- Upload ---
+
+async function loadUploadSpec() {
+    const spec = await (await fetch('/api/uploads/spec')).json();
+    const grid = document.getElementById('upload-grid');
+    grid.innerHTML = spec.map(s => `
+        <div class="dropzone" id="dz-${s.key}" data-kind="${s.key}">
+            <div class="title">${s.label}</div>
+            <div class="hint-text">${s.hint}</div>
+            ${s.needs_gemeinde ? `<input type="text" id="dz-${s.key}-gemeinde" placeholder="Gemeinde (z.B. Borsdorf)">` : ''}
+            <div class="hint-text">Dateien hier ablegen oder klicken (${s.accept.join(', ')}${s.multiple ? ', mehrere möglich' : ''})</div>
+            <input type="file" id="dz-${s.key}-input" style="display:none" ${s.multiple ? 'multiple' : ''} accept="${s.accept.join(',')}">
+            <div class="status" id="dz-${s.key}-status"></div>
+        </div>`).join('');
+
+    spec.forEach(s => {
+        const zone = document.getElementById(`dz-${s.key}`);
+        const input = document.getElementById(`dz-${s.key}-input`);
+        zone.addEventListener('click', (e) => { if (e.target.tagName !== 'INPUT') input.click(); });
+        input.addEventListener('change', () => handleUpload(s.key, input.files));
+        zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('dragover'); });
+        zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+        zone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            zone.classList.remove('dragover');
+            handleUpload(s.key, e.dataTransfer.files);
+        });
+    });
+}
+
+async function handleUpload(kind, fileList) {
+    const statusEl = document.getElementById(`dz-${kind}-status`);
+    if (!fileList || fileList.length === 0) return;
+    statusEl.textContent = 'Lade hoch …';
+    statusEl.className = 'status';
+
+    const form = new FormData();
+    for (const f of fileList) form.append('files', f);
+    const gemeindeEl = document.getElementById(`dz-${kind}-gemeinde`);
+    if (gemeindeEl) form.append('gemeinde', gemeindeEl.value);
+
+    try {
+        const res = await fetch(`/api/uploads/${kind}`, { method: 'POST', body: form });
+        const data = await res.json();
+        if (data.error) {
+            statusEl.textContent = data.error;
+            statusEl.className = 'status err';
+            return;
+        }
+        statusEl.textContent = `✓ ${data.saved.length} Datei(en) in ${data.target_dir}/ abgelegt`;
+        statusEl.className = 'status ok';
+        refreshDropdowns();
+    } catch (e) {
+        statusEl.textContent = 'Fehler beim Upload: ' + e;
+        statusEl.className = 'status err';
+    }
+}
+
+(async function init() {
+    // Karte läuft als eigener Service/Port (docker-compose: Service 'web', Standard-Host-Port
+    // 5555) -- kein Flask-Endpoint dieser App, daher per JS aus dem aktuellen Host berechnet.
+    document.getElementById('map-link').href = `${location.protocol}//${location.hostname}:5555/`;
+    await loadUploadSpec();
+    await loadAvailableGpkgs();
+    await loadAvailableLod1Dirs();
+    await loadPipelines();
+    await loadRuns();
+    await loadSchedules();
+    setInterval(loadRuns, 15000);
+})();
+</script>
+</body>
+</html>

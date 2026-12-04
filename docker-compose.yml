@@ -13,7 +13,8 @@ services:
 
   web:
     image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
-    pull_policy: always
+    build: .
+    pull_policy: build
     ports:
       - "127.0.0.1:5555:8000"
     restart: unless-stopped
@@ -26,5 +27,38 @@ services:
     depends_on:
       - db
 
+  # Pipeline-Dashboard: ETL/Compute/PostGIS-Import per UI starten + Input-Dateien per
+  # Drag-and-Drop hochladen, statt sie manuell ins Repo-Dateisystem zu legen. Gleiches
+  # Image wie 'web' (enthält Dashboard-Code + alle ETL/Compute-Abhängigkeiten), nur
+  # anderer Befehl/Port. Siehe pipeline_dashboard/.
+  dashboard:
+    image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
+    build: .
+    pull_policy: build
+    command: ["python", "pipeline_dashboard/app.py"]
+    working_dir: /app
+    ports:
+      - "127.0.0.1:5050:5050"
+    restart: unless-stopped
+    container_name: eneka_dashboard
+    environment:
+      DATABASE_URL: postgresql://eneka:eneka@db:5432/eneka
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - etl_input:/app/1_ETL/input
+      - etl_output:/app/1_ETL/output
+      - etl_logs:/app/1_ETL/logs
+      - compute_inputs:/app/2_COMPUTE/computing_inputs
+      - compute_outputs:/app/2_COMPUTE/computing_outputs
+    depends_on:
+      - db
+
 volumes:
   pgdata:
+  etl_input:
+  etl_output:
+  etl_logs:
+  compute_inputs:
+  compute_outputs:
