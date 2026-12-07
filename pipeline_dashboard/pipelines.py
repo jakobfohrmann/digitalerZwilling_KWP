@@ -33,22 +33,18 @@ PUSH_STEPS: list[tuple[str, str]] = [
 
 
 def _etl_build_args(params: dict, step_index: int, from_step: int) -> list[str]:
-    """step_index ist 0-basiert. Spiegelt run_etl.py:run_step-Aufrufe exakt --
-    im Unterschied zu Energiezwilling übergibt jeder Folgeschritt hier den konkret
-    erwarteten Dateipfad des Vorgängerschritts (kein Auto-Discovery innerhalb
-    run_etl.py), weil run_etl.py selbst das schon genauso macht."""
+    """step_index ist 0-basiert. Ruft jeden Schritt direkt auf (wie run_etl.py selbst es
+    tut, nur ohne dessen Wrapper). LOD1 ist bewusst nicht Teil des Dashboard-Flows (siehe
+    uploads.py) -- Schritt 1 bekommt kein --lod1 und läuft daher automatisch im
+    LOD2-only-Modus, sofern input/lod2/lod2_traufhoehe.gpkg vorhanden ist (siehe
+    etl_schritt1_spatial_join.py). Für die 5 ursprünglichen Gemeinden mit bereits
+    vorhandenen LOD1-Daten ändert das nichts an deren Ergebnis, wenn LOD2 zusätzlich
+    vorliegt (wird ohnehin bevorzugt)."""
     gpkg = params.get("gpkg", "")
     base = Path(gpkg).stem if gpkg else ""
-    lod1_dir = params.get("lod1", "")
 
     if step_index == 0:
-        # lod1_dir kommt vom Frontend als relativer Pfad (z.B. "input/lod1/Borsdorf"),
-        # gedacht relativ zu ETL_DIR -- hier selbst aufloesen, bevor glob() lokal im
-        # Dashboard-Prozess (dessen cwd NICHT ETL_DIR ist) suchen wuerde.
-        gml_path = Path(lod1_dir)
-        gml_dir = gml_path if gml_path.is_absolute() else ETL_DIR / gml_path
-        gmls = sorted(str(g) for g in gml_dir.glob("*.gml")) if gml_dir.is_dir() else []
-        return [*gmls, "--gpkg", gpkg]
+        return ["--gpkg", gpkg]
 
     prev_output = ETL_DIR / "output" / f"output_step{step_index}" / f"{base}_schritt{step_index}.gpkg"
     return [str(prev_output)]
@@ -70,8 +66,6 @@ PIPELINES: dict[str, dict] = {
         "params": [
             {"name": "gpkg", "label": "Gefiltertes Gebäude-GPKG", "type": "file_select",
              "upload_kind": "gpkg_filtered", "required": True},
-            {"name": "lod1", "label": "LOD1-Ordner (Gemeinde)", "type": "folder_select",
-             "upload_kind": "lod1", "required": True},
         ],
         "build_args": _etl_build_args,
     },
@@ -118,13 +112,3 @@ def available_gpkgs() -> list[str]:
     if not d.is_dir():
         return []
     return sorted(str(p.relative_to(ETL_DIR)) for p in d.glob("*.gpkg"))
-
-
-def available_lod1_dirs() -> list[str]:
-    """Gemeinde-Unterordner mit LOD1-*.gml unter 1_ETL/input/lod1/."""
-    d = ETL_DIR / "input" / "lod1"
-    if not d.is_dir():
-        return []
-    return sorted(
-        str(p.relative_to(ETL_DIR)) for p in d.iterdir() if p.is_dir() and list(p.glob("*.gml"))
-    )

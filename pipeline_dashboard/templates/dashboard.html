@@ -91,12 +91,39 @@
 <div class="wrap">
 
     <section>
-        <h2>1. Input-Dateien hochladen</h2>
+        <h2>1. Gemeinde laden (ALKIS-Gebäude per WFS)</h2>
+        <div class="hint" style="margin-bottom:10px">Kein Upload nötig -- Gebäude werden direkt vom offenen GeoSN-ALKIS-WFS geholt und als gefiltertes GPKG abgelegt (ersetzt preprocess_filter_gemeinde.py). Beim ersten Aufruf werden einmalig alle sächsischen Gemeindegrenzen gecacht (paar Sekunden), danach ist der Abruf schnell.</div>
+        <div class="row">
+            <div class="field">
+                <label for="ags-input">AGS (amtlicher Gemeindeschlüssel)</label>
+                <input type="text" id="ags-input" placeholder="z.B. 14729060">
+            </div>
+            <div class="field">
+                <label for="ags-name-input">oder Gemeindename</label>
+                <input type="text" id="ags-name-input" placeholder="z.B. Borsdorf">
+            </div>
+            <button onclick="fetchGemeinde()">⤓ Gebäude laden</button>
+        </div>
+        <div id="ags-status" class="hint" style="margin-top:8px"></div>
+
+        <div class="row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+            <div class="field">
+                <label>Zensus-Baualtersklassen (bundesweit, einmalig)</label>
+                <div id="zensus-cache-state" class="hint">lädt …</div>
+            </div>
+            <button class="secondary" onclick="cacheZensus()">⤓ Zensus cachen</button>
+        </div>
+        <div class="hint">Nur einmal nötig (~210 MB, dauert etwas) -- danach schneidet "Gebäude laden" automatisch auf die jeweilige Gemeinde zu.</div>
+        <div id="zensus-status" class="hint" style="margin-top:4px"></div>
+    </section>
+
+    <section>
+        <h2>2. Input-Dateien hochladen</h2>
         <div class="upload-grid" id="upload-grid"></div>
     </section>
 
     <section>
-        <h2>2. Lauf starten</h2>
+        <h2>3. Lauf starten</h2>
         <div class="row">
             <div class="field">
                 <label for="pipeline-select">Pipeline</label>
@@ -154,13 +181,9 @@ let PIPELINES = {};
 let currentRunId = null;
 let currentEventSource = null;
 let availableGpkgs = [];
-let availableLod1Dirs = [];
 
 async function loadAvailableGpkgs() {
     availableGpkgs = await (await fetch('/api/etl/available-gpkgs')).json();
-}
-async function loadAvailableLod1Dirs() {
-    availableLod1Dirs = await (await fetch('/api/etl/available-lod1-dirs')).json();
 }
 
 async function loadPipelines() {
@@ -194,10 +217,6 @@ function renderParamFields(containerId, pipelineKey) {
             inputHtml = opts.length > 0
                 ? `<select id="${id}">${opts.map(g => `<option value="${g}">${g}</option>`).join('')}</select>`
                 : `<input type="text" id="${id}" placeholder="z.B. input/grundkarte_liegenschaftskataster/gpkg_filtered/gebaeude_borsdorf.gpkg">`;
-        } else if (p.type === 'folder_select') {
-            inputHtml = availableLod1Dirs.length > 0
-                ? `<select id="${id}">${availableLod1Dirs.map(d => `<option value="${d}">${d}</option>`).join('')}</select>`
-                : `<input type="text" id="${id}" placeholder="z.B. input/lod1/Borsdorf">`;
         } else if (p.type === 'checkbox') {
             container.innerHTML += `<div class="field checkbox"><input type="checkbox" id="${id}" ${p.default ? 'checked' : ''}><label for="${id}">${p.label}</label></div>`;
             continue;
@@ -340,7 +359,7 @@ function finishRun() {
 
 function refreshDropdowns() {
     const key = document.getElementById('pipeline-select').value;
-    Promise.all([loadAvailableGpkgs(), loadAvailableLod1Dirs()]).then(() => renderParamFields('param-fields', key));
+    loadAvailableGpkgs().then(() => renderParamFields('param-fields', key));
 }
 
 function escapeHtml(s) {
@@ -451,6 +470,69 @@ async function loadUploadSpec() {
     });
 }
 
+async function loadZensusState() {
+    const el = document.getElementById('zensus-cache-state');
+    const data = await (await fetch('/api/zensus/status')).json();
+    el.textContent = data.cached ? '✓ gecacht' : '✗ noch nicht gecacht';
+    el.style.color = data.cached ? 'var(--green)' : 'var(--orange)';
+}
+
+async function cacheZensus() {
+    const statusEl = document.getElementById('zensus-status');
+    statusEl.textContent = 'Lade ~210 MB von destatis.de, bitte warten …';
+    statusEl.style.color = 'var(--muted)';
+    try {
+        const res = await fetch('/api/zensus/cache', { method: 'POST' });
+        const data = await res.json();
+        statusEl.textContent = data.ok ? '✓ Zensus-Daten gecacht' : '⚠ ' + data.log.slice(-300);
+        statusEl.style.color = data.ok ? 'var(--green)' : 'var(--red)';
+        loadZensusState();
+    } catch (e) {
+        statusEl.textContent = 'Fehler: ' + e;
+        statusEl.style.color = 'var(--red)';
+    }
+}
+
+async function fetchGemeinde() {
+    const statusEl = document.getElementById('ags-status');
+    const ags = document.getElementById('ags-input').value.trim();
+    const name = document.getElementById('ags-name-input').value.trim();
+    if (!ags && !name) {
+        statusEl.textContent = 'AGS oder Gemeindename angeben.';
+        statusEl.style.color = 'var(--red)';
+        return;
+    }
+    statusEl.textContent = 'Lade Gebäude vom WFS … (beim allerersten Mal werden zusätzlich einmalig alle sächsischen Gemeindegrenzen gecacht)';
+    statusEl.style.color = 'var(--muted)';
+
+    try {
+        const res = await fetch('/api/ags/fetch', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ags, name }),
+        });
+        const data = await res.json();
+        if (data.error) {
+            statusEl.textContent = data.error;
+            statusEl.style.color = 'var(--red)';
+            return;
+        }
+        if (data.ok) {
+            const lastLine = data.log.trim().split('\n').pop();
+            statusEl.textContent = '✓ ' + lastLine;
+            statusEl.style.color = 'var(--green)';
+            document.getElementById('ags-input').value = '';
+            document.getElementById('ags-name-input').value = '';
+            refreshDropdowns();
+        } else {
+            statusEl.textContent = '⚠ Fehlgeschlagen: ' + data.log.slice(-300);
+            statusEl.style.color = 'var(--red)';
+        }
+    } catch (e) {
+        statusEl.textContent = 'Fehler: ' + e;
+        statusEl.style.color = 'var(--red)';
+    }
+}
+
 async function handleUpload(kind, fileList) {
     const statusEl = document.getElementById(`dz-${kind}-status`);
     if (!fileList || fileList.length === 0) return;
@@ -462,6 +544,10 @@ async function handleUpload(kind, fileList) {
     const gemeindeEl = document.getElementById(`dz-${kind}-gemeinde`);
     if (gemeindeEl) form.append('gemeinde', gemeindeEl.value);
 
+    if (kind === 'lod2') {
+        statusEl.textContent = 'Lade hoch, verarbeite danach alle Gemeinden neu (preprocessing_lod2_sachsen.py) …';
+    }
+
     try {
         const res = await fetch(`/api/uploads/${kind}`, { method: 'POST', body: form });
         const data = await res.json();
@@ -470,8 +556,16 @@ async function handleUpload(kind, fileList) {
             statusEl.className = 'status err';
             return;
         }
-        statusEl.textContent = `✓ ${data.saved.length} Datei(en) in ${data.target_dir}/ abgelegt`;
-        statusEl.className = 'status ok';
+        let msg = `✓ ${data.saved.length} Datei(en) in ${data.target_dir}/ abgelegt`;
+        if (data.lod2_preprocessing) {
+            msg += data.lod2_preprocessing.ok
+                ? ' — lod2_traufhoehe.gpkg neu erzeugt'
+                : ' — ⚠ preprocessing_lod2_sachsen.py fehlgeschlagen: ' + data.lod2_preprocessing.log.slice(-200);
+            statusEl.className = data.lod2_preprocessing.ok ? 'status ok' : 'status err';
+        } else {
+            statusEl.className = 'status ok';
+        }
+        statusEl.textContent = msg;
         refreshDropdowns();
     } catch (e) {
         statusEl.textContent = 'Fehler beim Upload: ' + e;
@@ -483,9 +577,9 @@ async function handleUpload(kind, fileList) {
     // Karte läuft als eigener Service/Port (docker-compose: Service 'web', Standard-Host-Port
     // 5555) -- kein Flask-Endpoint dieser App, daher per JS aus dem aktuellen Host berechnet.
     document.getElementById('map-link').href = `${location.protocol}//${location.hostname}:5555/`;
+    await loadZensusState();
     await loadUploadSpec();
     await loadAvailableGpkgs();
-    await loadAvailableLod1Dirs();
     await loadPipelines();
     await loadRuns();
     await loadSchedules();

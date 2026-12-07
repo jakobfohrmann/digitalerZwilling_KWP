@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-ETL-Schritt 1: Räumlicher Abgleich GeoPackage (Gebäude-Polygone) mit LOD1 CityGML.
+ETL-Schritt 1: Räumlicher Abgleich GeoPackage (Gebäude-Polygone) mit LOD1 CityGML
+und/oder vorverarbeitetem LOD2.
 
 Standard: LEFT JOIN — alle GPKG-Zeilen bleiben erhalten; GML-Attribute werden
 per größter Schnittfläche (intersects) ergänzt, wo ein LOD1-Fußabdruck passt.
@@ -12,12 +13,17 @@ Fußabdruck GML: horizontale Ringfläche mit min. Z in lod1Solid (wie zuvor).
 
 CityGML-Attribute: bldg-Kinder von bldg:Building bzw. Generics (int/doubleAttribute).
 
-Optional: zusätzlicher Join mit vorverarbeiteten LOD2-Trauf-/Firsthöhen
+Zusätzlicher Join mit vorverarbeiteten LOD2-Trauf-/Firsthöhen
 (``input/lod2/lod2_traufhoehe.gpkg``, siehe
 ``input/lod2/preprocessing_lod2_sachsen.py``) — analog per größter
-Schnittfläche, liefert Spalten mit Präfix ``lod2_``. Fehlt die Datei, wird
-dieser Teil ohne Abbruch übersprungen (LOD2 ist nicht für jede Gemeinde
-verfügbar/heruntergeladen).
+Schnittfläche, liefert Spalten mit Präfix ``lod2_``.
+
+LOD1 ist NICHT zwingend: Die ALKIS-GPKG-Geometrie kommt ohnehin direkt aus
+``--gpkg``, LOD1 liefert nur zusätzliche Attribute per Left-Join. Werden keine
+LOD1-GML übergeben (weder als Argument noch unter ``input/lod1/``), aber eine
+LOD2-GPKG ist vorhanden, läuft der Schritt mit LOD2 als alleiniger Höhenquelle
+(``etl_schritt3_hoehe_flaeche_geschosse.py`` bevorzugt LOD2-Werte ohnehin).
+Fehlen BEIDE Quellen, bricht der Schritt ab.
 """
 
 from __future__ import annotations
@@ -320,9 +326,18 @@ def main() -> int:
     args = ap.parse_args()
 
     gml_paths = _list_gml_paths(args.gml)
-    if not gml_paths:
+    lod2_path = _resolve_lod2_gpkg_path(args.lod2)
+    if not gml_paths and not lod2_path:
         print(
-            "Keine GML: Dateien als Argument angeben oder *.gml unter input/lod1/ ablegen.",
+            "Keine Höhenquelle: LOD1-GML (Argument oder input/lod1/) oder LOD2-GPKG "
+            "(input/lod2/lod2_traufhoehe.gpkg) angeben -- mindestens eine ist nötig.",
+            file=sys.stderr,
+        )
+        return 1
+    if not gml_paths and args.join == "inner":
+        print(
+            "--join inner setzt LOD1-Treffer voraus, es sind aber keine LOD1-GML angegeben. "
+            "Mit LOD2 allein nur --join left (Standard) sinnvoll.",
             file=sys.stderr,
         )
         return 1
@@ -342,95 +357,112 @@ def main() -> int:
         return 1
 
     print(f"Eingabe-GPKG: {gpkg_path}", file=sys.stderr)
-    for p in gml_paths:
-        print(f"LOD1-GML: {p}", file=sys.stderr)
-
-    rows: list[tuple] = []
-    for path in gml_paths:
-        rows.extend(iter_gml_footprints_and_attrs(path))
-    if not rows:
-        print("Keine Gebäude in den GML-Dateien.", file=sys.stderr)
-        return 1
-
-    cols = (
-        "gml_id",
-        "measuredHeight_m",
-        "roofType",
-        "QualitaetDacherkennung",
-        "Dachneigung",
-        "geometry",
-    )
-    data = {c: [] for c in cols}
-    for row in rows:
-        for i, c in enumerate(cols):
-            data[c].append(row[i])
-
-    gml_gdf = gpd.GeoDataFrame(data, crs=args.crs)
-    gml_gdf = gml_gdf.rename(
-        columns={c: f"{GML_ATTR_PREFIX}{c}" for c in cols if c != "geometry"}
-    )
-    gml_gdf = gml_gdf[gml_gdf.geometry.notna()].copy()
-
-    layer = args.gpkg_layer
-    if not layer:
-        raw = gpd.list_layers(gpkg_path).name.values
-        layers = [n for n in raw if not str(n).startswith(("gpkg_", "rtree_"))]
-        layer = layers[0] if len(layers) else None
-    bldg = gpd.read_file(gpkg_path, layer=layer)
-    if bldg.crs is None:
-        bldg.set_crs(args.crs, inplace=True)
-    else:
-        gml_gdf = gml_gdf.to_crs(bldg.crs)
-
-    bldg = bldg.reset_index(drop=True)
-    bldg["_gpkg_row"] = range(len(bldg))
-    gml_gdf = gml_gdf.reset_index(drop=True)
-
-    joined = gpd.sjoin(
-        bldg,
-        gml_gdf,
-        how=args.join,
-        predicate="intersects",
-    )
-
-    if args.join == "inner" and joined.empty:
-        print("Keine Überschneidungen (inner join leer).", file=sys.stderr)
-        return 1
-
-    areas: list[float] = []
-    for idx, row in joined.iterrows():
-        if pd.isna(row.get("index_right")):
-            areas.append(float("nan"))
-            continue
-        gr = int(row["index_right"])
-        g0 = bldg.geometry.iloc[int(row["_gpkg_row"])]
-        g1 = gml_gdf.geometry.iloc[gr]
-        try:
-            areas.append(g0.intersection(g1).area)
-        except Exception:
-            areas.append(float("nan"))
-    joined = joined.assign(_ia=areas)
-
     ia_col = f"{GML_ATTR_PREFIX}intersection_area_m2"
-    joined = joined.rename(columns={"_ia": ia_col})
-    best = joined.sort_values(ia_col, ascending=False, na_position="last").drop_duplicates(
-        subset=["_gpkg_row"],
-        keep="first",
-    )
 
-    join_cols_drop = [
-        c for c in ("index_right", "index_left", "_gpkg_row") if c in best.columns
-    ]
-    gpkg_gdf = best.drop(columns=join_cols_drop, errors="ignore").copy()
-    for c in list(gpkg_gdf.columns):
-        if c.startswith("geometry_") and c != "geometry":
-            gpkg_gdf = gpkg_gdf.drop(columns=[c], errors="ignore")
-    if not isinstance(gpkg_gdf, gpd.GeoDataFrame):
-        gpkg_gdf = gpd.GeoDataFrame(gpkg_gdf, geometry="geometry", crs=bldg.crs)
+    if gml_paths:
+        for p in gml_paths:
+            print(f"LOD1-GML: {p}", file=sys.stderr)
+
+        rows: list[tuple] = []
+        for path in gml_paths:
+            rows.extend(iter_gml_footprints_and_attrs(path))
+        if not rows:
+            print("Keine Gebäude in den GML-Dateien.", file=sys.stderr)
+            return 1
+
+        cols = (
+            "gml_id",
+            "measuredHeight_m",
+            "roofType",
+            "QualitaetDacherkennung",
+            "Dachneigung",
+            "geometry",
+        )
+        data = {c: [] for c in cols}
+        for row in rows:
+            for i, c in enumerate(cols):
+                data[c].append(row[i])
+
+        gml_gdf = gpd.GeoDataFrame(data, crs=args.crs)
+        gml_gdf = gml_gdf.rename(
+            columns={c: f"{GML_ATTR_PREFIX}{c}" for c in cols if c != "geometry"}
+        )
+        gml_gdf = gml_gdf[gml_gdf.geometry.notna()].copy()
+
+        layer = args.gpkg_layer
+        if not layer:
+            raw = gpd.list_layers(gpkg_path).name.values
+            layers = [n for n in raw if not str(n).startswith(("gpkg_", "rtree_"))]
+            layer = layers[0] if len(layers) else None
+        bldg = gpd.read_file(gpkg_path, layer=layer)
+        if bldg.crs is None:
+            bldg.set_crs(args.crs, inplace=True)
+        else:
+            gml_gdf = gml_gdf.to_crs(bldg.crs)
+
+        bldg = bldg.reset_index(drop=True)
+        bldg["_gpkg_row"] = range(len(bldg))
+        gml_gdf = gml_gdf.reset_index(drop=True)
+
+        joined = gpd.sjoin(
+            bldg,
+            gml_gdf,
+            how=args.join,
+            predicate="intersects",
+        )
+
+        if args.join == "inner" and joined.empty:
+            print("Keine Überschneidungen (inner join leer).", file=sys.stderr)
+            return 1
+
+        areas: list[float] = []
+        for idx, row in joined.iterrows():
+            if pd.isna(row.get("index_right")):
+                areas.append(float("nan"))
+                continue
+            gr = int(row["index_right"])
+            g0 = bldg.geometry.iloc[int(row["_gpkg_row"])]
+            g1 = gml_gdf.geometry.iloc[gr]
+            try:
+                areas.append(g0.intersection(g1).area)
+            except Exception:
+                areas.append(float("nan"))
+        joined = joined.assign(_ia=areas)
+
+        joined = joined.rename(columns={"_ia": ia_col})
+        best = joined.sort_values(ia_col, ascending=False, na_position="last").drop_duplicates(
+            subset=["_gpkg_row"],
+            keep="first",
+        )
+
+        join_cols_drop = [
+            c for c in ("index_right", "index_left", "_gpkg_row") if c in best.columns
+        ]
+        gpkg_gdf = best.drop(columns=join_cols_drop, errors="ignore").copy()
+        for c in list(gpkg_gdf.columns):
+            if c.startswith("geometry_") and c != "geometry":
+                gpkg_gdf = gpkg_gdf.drop(columns=[c], errors="ignore")
+        if not isinstance(gpkg_gdf, gpd.GeoDataFrame):
+            gpkg_gdf = gpd.GeoDataFrame(gpkg_gdf, geometry="geometry", crs=bldg.crs)
+        else:
+            gpkg_gdf.set_crs(bldg.crs, allow_override=True, inplace=True)
     else:
-        gpkg_gdf.set_crs(bldg.crs, allow_override=True, inplace=True)
+        # Kein LOD1 -- LOD2 allein reicht (siehe Guard-Clause oben), ALKIS-GPKG wird
+        # unveraendert durchgereicht, lod1_*-Spalten/ia_col entstehen gar nicht erst.
+        print("Kein LOD1-GML angegeben -- nutze ausschließlich LOD2.", file=sys.stderr)
+        layer = args.gpkg_layer
+        if not layer:
+            raw = gpd.list_layers(gpkg_path).name.values
+            layers = [n for n in raw if not str(n).startswith(("gpkg_", "rtree_"))]
+            layer = layers[0] if len(layers) else None
+        bldg = gpd.read_file(gpkg_path, layer=layer)
+        if bldg.crs is None:
+            bldg.set_crs(args.crs, inplace=True)
+        bldg = bldg.reset_index(drop=True)
+        gpkg_gdf = bldg.copy()
+        if not isinstance(gpkg_gdf, gpd.GeoDataFrame):
+            gpkg_gdf = gpd.GeoDataFrame(gpkg_gdf, geometry="geometry", crs=bldg.crs)
 
-    lod2_path = _resolve_lod2_gpkg_path(args.lod2)
     n_lod2_hit = 0
     if lod2_path:
         lod2_raw_layers = gpd.list_layers(lod2_path).name.values

@@ -1,15 +1,18 @@
 """Drag-and-Drop-Uploads für ETL-Inputs -- ersetzt das manuelle Ablegen von Dateien unter
 1_ETL/input/..., siehe 1_ETL/WORKFLOW.md für die Original-Ordnerkonvention.
 
-Bewusst NICHT abgedeckt: die drei Vorbereitungsskripte (preprocess_filter_gemeinde.py,
-preprocess_zensus_baualter.py, preprocessing_lod2_sachsen.py) bleiben CLI-only -- die
-Upload-Slots hier nehmen jeweils deren FERTIGES Ergebnis entgegen (gefiltertes GPKG,
-Zensus-GPKG, LOD2-Traufhöhe-GPKG), nicht die Rohdaten davor. Das deckt den Dashboard-
-Workflow ab ("ETL + Compute laufen lassen"), nicht die Rohdatenbeschaffung.
+ALKIS-Gebäude laufen NICHT mehr über Upload, sondern über fetch_gebaeude_wfs.py (AGS ->
+GeoSN-WFS, siehe app.py /api/ags/fetch). LOD1 ist aus dem Dashboard-Flow komplett raus --
+LOD2 deckt ganz Sachsen ab und wird als alleinige Höhenquelle genutzt. Der LOD2-Upload
+hier löst automatisch preprocessing_lod2_sachsen.py aus (siehe _run_lod2_preprocessing),
+kein manueller Zwischenschritt mehr. Zensus bleibt separat (einmaliger Cache-Button,
+siehe app.py /api/zensus/*), da es kein Gemeinde-spezifischer Upload ist.
 """
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 from werkzeug.utils import secure_filename
@@ -17,6 +20,8 @@ from werkzeug.utils import secure_filename
 import pipelines
 
 ETL_INPUT = pipelines.ETL_DIR / "input"
+LOD2_DIR = ETL_INPUT / "lod2"
+LOD2_PREPROCESS_SCRIPT = LOD2_DIR / "preprocessing_lod2_sachsen.py"
 
 UPLOAD_SPEC: list[dict] = [
     {
@@ -30,21 +35,13 @@ UPLOAD_SPEC: list[dict] = [
         "target": "grundkarte_liegenschaftskataster/gpkg_filtered",
     },
     {
-        "key": "lod1",
-        "label": "LOD1-CityGML (.gml)",
-        "hint": "Eine oder mehrere .gml-Kacheln für EINE Gemeinde (Name unten angeben). "
-                "Landet in input/lod1/<Gemeinde>/.",
-        "accept": [".gml"],
-        "multiple": True,
-        "needs_gemeinde": True,
-        "target": "lod1/{gemeinde}",
-    },
-    {
         "key": "lod2",
-        "label": "LOD2-CityGML (.gml) -- optional",
-        "hint": "Nur falls vorhanden (Vorbereitung 3, optional). Eine oder mehrere .gml-Kacheln "
-                "für EINE Gemeinde. Landet in input/lod2/<Gemeinde>/ -- preprocessing_lod2_sachsen.py "
-                "danach manuell ausführen, um lod2_traufhoehe.gpkg zu erzeugen.",
+        "label": "LOD2-CityGML (.gml)",
+        "hint": "Eine oder mehrere .gml-Kacheln für EINE Gemeinde (Name unten angeben). LOD2 "
+                "deckt ganz Sachsen ab und ersetzt LOD1 als Höhenquelle -- genauere Dachformen, "
+                "kein separater LOD1-Upload mehr nötig. Landet in input/lod2/<Gemeinde>/; "
+                "preprocessing_lod2_sachsen.py läuft danach automatisch, um lod2_traufhoehe.gpkg "
+                "neu zu erzeugen (verarbeitet dabei alle bisher hochgeladenen Gemeinden neu).",
         "accept": [".gml"],
         "multiple": True,
         "needs_gemeinde": True,
@@ -107,4 +104,28 @@ def save_upload(kind: str, files, gemeinde: str | None) -> dict:
         f.save(str(dest))
         saved.append(str(dest.relative_to(ETL_INPUT)))
 
-    return {"kind": kind, "target_dir": str(target_dir.relative_to(ETL_INPUT)), "saved": saved}
+    result = {"kind": kind, "target_dir": str(target_dir.relative_to(ETL_INPUT)), "saved": saved}
+
+    if kind == "lod2":
+        result["lod2_preprocessing"] = _run_lod2_preprocessing()
+
+    return result
+
+
+def _run_lod2_preprocessing() -> dict:
+    """Erzeugt lod2_traufhoehe.gpkg neu aus ALLEN bisher hochgeladenen Gemeinden unter
+    input/lod2/<Gemeinde>/*.gml -- das Skript ist dafuer ausgelegt (kein Einzel-Gemeinde-
+    Modus), daher synchron nach jedem Upload neu laufen lassen statt inkrementell zu
+    pflegen. Bei vielen Gemeinden kann das spuerbar dauern; dann waere ein asynchroner
+    Run-ueber-das-Dashboard (wie bei den Pipelines) die bessere Loesung als diese
+    synchrone Variante im Request-Handler."""
+    proc = subprocess.run(
+        [sys.executable, str(LOD2_PREPROCESS_SCRIPT)],
+        cwd=str(LOD2_DIR),
+        capture_output=True,
+        text=True,
+    )
+    return {
+        "ok": proc.returncode == 0,
+        "log": (proc.stdout or "") + (proc.stderr or ""),
+    }

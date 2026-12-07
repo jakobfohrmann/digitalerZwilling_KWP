@@ -1,7 +1,13 @@
 """ETL-Pipeline: führt alle 5 Schritte der Reihe nach aus.
 
+--lod1 ist optional: ohne Angabe läuft Schritt 1 nur mit LOD2 (sofern
+input/lod2/lod2_traufhoehe.gpkg vorhanden ist -- wird von
+etl_schritt1_spatial_join.py automatisch erkannt, kein eigenes --lod2 hier nötig).
+Fehlen beide Höhenquellen, bricht Schritt 1 selbst mit Fehlermeldung ab.
+
 Verwendung:
     python 1_ETL/run_etl.py --gpkg input/gpkg_filtered/gebaeude_borsdorf.gpkg --lod1 input/lod1/lod1_borsdorf
+    python 1_ETL/run_etl.py --gpkg input/gpkg_filtered/gebaeude_borsdorf.gpkg   # nur LOD2
 """
 
 from __future__ import annotations
@@ -31,17 +37,23 @@ def run_step(script: str, step_num: int, extra_args: list[str] = []) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ETL-Pipeline (5 Schritte).")
     parser.add_argument("--gpkg", required=True, help="Pfad zur GPKG-Datei (z.B. gebaeude_borsdorf.gpkg)")
-    parser.add_argument("--lod1", required=True, help="Ordner mit *.gml LOD1-Dateien")
+    parser.add_argument(
+        "--lod1", default=None,
+        help="Ordner mit *.gml LOD1-Dateien (optional -- ohne Angabe laeuft Schritt 1 nur mit LOD2, "
+             "sofern input/lod2/lod2_traufhoehe.gpkg vorhanden ist)",
+    )
     args = parser.parse_args()
 
     gpkg = Path(args.gpkg).resolve()
-    lod1_dir = Path(args.lod1).resolve()
-    gmls = sorted(lod1_dir.glob("*.gml"))
-
     if not gpkg.is_file():
         sys.exit(f"[FEHLER] GPKG fehlt: {gpkg}")
-    if not gmls:
-        sys.exit(f"[FEHLER] Keine *.gml in {lod1_dir}")
+
+    gmls: list[Path] = []
+    if args.lod1:
+        lod1_dir = Path(args.lod1).resolve()
+        gmls = sorted(lod1_dir.glob("*.gml"))
+        if not gmls:
+            sys.exit(f"[FEHLER] Keine *.gml in {lod1_dir}")
 
     base = gpkg.stem  # z.B. "gebaeude_borsdorf"
     outputs = [ETL_DIR / "output" / f"output_step{i}" / f"{base}_schritt{i}.gpkg" for i in range(1, 5)]

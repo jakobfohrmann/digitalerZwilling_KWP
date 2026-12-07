@@ -4,3 +4,4 @@ psycopg2-binary>=2.9
 SQLAlchemy>=2.0
 GeoAlchemy2>=0.14
 APScheduler>=3.10
+lxml>=5.0

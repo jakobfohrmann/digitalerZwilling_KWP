@@ -16,11 +16,13 @@ import time
 
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
+import ags_fetch
 import db
 import pipelines
 import runner
 import scheduler
 import uploads
+import zensus
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024 * 1024  # 2 GB -- LOD1/LOD2-GML-Kacheln können groß sein
@@ -41,9 +43,32 @@ def api_available_gpkgs():
     return jsonify(pipelines.available_gpkgs())
 
 
-@app.route("/api/etl/available-lod1-dirs")
-def api_available_lod1_dirs():
-    return jsonify(pipelines.available_lod1_dirs())
+# --- ALKIS-Gebäude per AGS/Name (WFS-Fetch statt Upload) ---
+
+@app.route("/api/ags/fetch", methods=["POST"])
+def api_ags_fetch():
+    payload = request.get_json(silent=True) or {}
+    ags = str(payload.get("ags", "")).strip() or None
+    name = str(payload.get("name", "")).strip() or None
+    try:
+        result = ags_fetch.fetch_gemeinde(ags, name)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(result), (201 if result["ok"] else 500)
+
+
+# --- Zensus (einmaliges bundesweites Caching, Zuschnitt läuft automatisch mit /api/ags/fetch) ---
+
+@app.route("/api/zensus/status")
+def api_zensus_status():
+    return jsonify({"cached": zensus.is_cached()})
+
+
+@app.route("/api/zensus/cache", methods=["POST"])
+def api_zensus_cache():
+    payload = request.get_json(silent=True) or {}
+    result = zensus.cache_bundesweit(force=bool(payload.get("force")))
+    return jsonify(result), (201 if result["ok"] else 500)
 
 
 # --- Uploads ---

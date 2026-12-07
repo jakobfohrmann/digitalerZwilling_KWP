@@ -150,6 +150,11 @@ def determine_gebaeudetyp(row, gdf: gpd.GeoDataFrame, idx) -> float | str:
     trauf_m = _float_or_nan(row.get(COL_TRAUF))
     dach_m = _float_or_nan(row.get(COL_DACH))
     objekthoehe_m = _float_or_nan(row.get(COL_OBJ_HOEHE))
+    if pd.isna(objekthoehe_m):
+        # Kein LOD1 vorhanden (z.B. LOD2-only-Lauf) -- trauf_hoehe_m + dach_hoehe_m ist
+        # ohnehin der Objekthoehen-Proxy, den Schritt 3 fuer MFH/GMH/HH vorsieht (siehe
+        # Docstring oben), nutzt bei LOD2-Quelle auch tatsaechlich LOD2-Werte.
+        objekthoehe_m = trauf_m + dach_m if pd.notna(trauf_m) and pd.notna(dach_m) else float("nan")
     bezugsflaeche_m2 = _float_or_nan(row.get(COL_BEZUGS))
 
     if pd.isna(trauf_m) or pd.isna(anzahl_oberirdische_geschosse):
