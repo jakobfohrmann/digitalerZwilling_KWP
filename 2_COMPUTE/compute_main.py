@@ -181,9 +181,20 @@ def process_gebaeude_with_energiebilanz(input_filename: Optional[str] = None) ->
 
 
 if __name__ == "__main__":
-    # Ohne Argument: automatisch letzte .gpkg in computing_inputs verwenden
-    # Mit Argument: process_gebaeude_with_energiebilanz("datei.gpkg")
-    result = process_gebaeude_with_energiebilanz()
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--input", default=None, metavar="DATEI",
+        help="Dateiname (nicht Pfad) einer .gpkg unter 2_COMPUTE/computing_inputs/, z.B. "
+             "gebaeude_borsdorf_schritt5.gpkg. Ohne Angabe: automatisch die zuletzt "
+             "geänderte .gpkg in computing_inputs/ -- wichtig, wenn dort mehrere Gemeinden "
+             "nebeneinander liegen und nicht zwangsläufig die zuletzt per ETL erzeugte "
+             "weiterverarbeitet werden soll.",
+    )
+    args = ap.parse_args()
+
+    result = process_gebaeude_with_energiebilanz(args.input)
     
     if result is not None:
         print(f"\n{'='*80}")

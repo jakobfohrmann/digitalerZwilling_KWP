@@ -92,7 +92,7 @@
 
     <section>
         <h2>1. Gemeinde laden (ALKIS-Gebäude per WFS)</h2>
-        <div class="hint" style="margin-bottom:10px">Kein Upload nötig -- Gebäude werden direkt vom offenen GeoSN-ALKIS-WFS geholt und als gefiltertes GPKG abgelegt (ersetzt preprocess_filter_gemeinde.py). Beim ersten Aufruf werden einmalig alle sächsischen Gemeindegrenzen gecacht (paar Sekunden), danach ist der Abruf schnell.</div>
+        <div class="hint" style="margin-bottom:10px">Kein Upload nötig -- Gebäude werden direkt vom offenen GeoSN-ALKIS-WFS geholt und als gefiltertes GPKG abgelegt (ersetzt preprocess_filter_gemeinde.py). Beim ersten Aufruf werden einmalig alle sächsischen Gemeindegrenzen gecacht (paar Sekunden), danach ist der Abruf schnell. Die bundesweiten Zensus-Baualtersklassen (~210 MB, Status unten) werden beim allerersten "Gebäude laden" automatisch mitgecacht und danach automatisch auf jede geladene Gemeinde zugeschnitten -- kein separater Schritt nötig.</div>
         <div class="row">
             <div class="field">
                 <label for="ags-input">AGS (amtlicher Gemeindeschlüssel)</label>
@@ -105,15 +105,7 @@
             <button onclick="fetchGemeinde()">⤓ Gebäude laden</button>
         </div>
         <div id="ags-status" class="hint" style="margin-top:8px"></div>
-
-        <div class="row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
-            <div class="field">
-                <label>Zensus-Baualtersklassen (bundesweit, einmalig)</label>
-                <div id="zensus-cache-state" class="hint">lädt …</div>
-            </div>
-            <button class="secondary" onclick="cacheZensus()">⤓ Zensus cachen</button>
-        </div>
-        <div class="hint">Nur einmal nötig (~210 MB, dauert etwas) -- danach schneidet "Gebäude laden" automatisch auf die jeweilige Gemeinde zu.</div>
+        <div id="zensus-cache-state" class="hint" style="margin-top:4px">Zensus-Status: lädt …</div>
         <div id="zensus-status" class="hint" style="margin-top:4px"></div>
     </section>
 
@@ -181,9 +173,11 @@ let PIPELINES = {};
 let currentRunId = null;
 let currentEventSource = null;
 let availableGpkgs = [];
+let availableComputeInputs = [];
 
 async function loadAvailableGpkgs() {
     availableGpkgs = await (await fetch('/api/etl/available-gpkgs')).json();
+    availableComputeInputs = await (await fetch('/api/compute/available-gpkgs')).json();
 }
 
 async function loadPipelines() {
@@ -213,10 +207,15 @@ function renderParamFields(containerId, pipelineKey) {
         const id = `${containerId}-${p.name}`;
         let inputHtml;
         if (p.type === 'file_select') {
-            const opts = p.upload_kind === 'gpkg_filtered' ? availableGpkgs : [];
+            const isCompute = p.upload_kind === 'compute_inputs';
+            const opts = isCompute ? availableComputeInputs : (p.upload_kind === 'gpkg_filtered' ? availableGpkgs : []);
+            const autoOpt = isCompute ? '<option value="">(automatisch: zuletzt geändert)</option>' : '';
+            const fallbackPlaceholder = isCompute
+                ? 'leer = automatisch zuletzt geändert'
+                : 'z.B. input/grundkarte_liegenschaftskataster/gpkg_filtered/gebaeude_borsdorf.gpkg';
             inputHtml = opts.length > 0
-                ? `<select id="${id}">${opts.map(g => `<option value="${g}">${g}</option>`).join('')}</select>`
-                : `<input type="text" id="${id}" placeholder="z.B. input/grundkarte_liegenschaftskataster/gpkg_filtered/gebaeude_borsdorf.gpkg">`;
+                ? `<select id="${id}">${autoOpt}${opts.map(g => `<option value="${g}">${g}</option>`).join('')}</select>`
+                : `<input type="text" id="${id}" placeholder="${fallbackPlaceholder}">`;
         } else if (p.type === 'checkbox') {
             container.innerHTML += `<div class="field checkbox"><input type="checkbox" id="${id}" ${p.default ? 'checked' : ''}><label for="${id}">${p.label}</label></div>`;
             continue;
@@ -473,24 +472,8 @@ async function loadUploadSpec() {
 async function loadZensusState() {
     const el = document.getElementById('zensus-cache-state');
     const data = await (await fetch('/api/zensus/status')).json();
-    el.textContent = data.cached ? '✓ gecacht' : '✗ noch nicht gecacht';
+    el.textContent = 'Zensus-Status: ' + (data.cached ? '✓ gecacht' : '✗ noch nicht gecacht (läuft beim nächsten "Gebäude laden" automatisch mit)');
     el.style.color = data.cached ? 'var(--green)' : 'var(--orange)';
-}
-
-async function cacheZensus() {
-    const statusEl = document.getElementById('zensus-status');
-    statusEl.textContent = 'Lade ~210 MB von destatis.de, bitte warten …';
-    statusEl.style.color = 'var(--muted)';
-    try {
-        const res = await fetch('/api/zensus/cache', { method: 'POST' });
-        const data = await res.json();
-        statusEl.textContent = data.ok ? '✓ Zensus-Daten gecacht' : '⚠ ' + data.log.slice(-300);
-        statusEl.style.color = data.ok ? 'var(--green)' : 'var(--red)';
-        loadZensusState();
-    } catch (e) {
-        statusEl.textContent = 'Fehler: ' + e;
-        statusEl.style.color = 'var(--red)';
-    }
 }
 
 async function fetchGemeinde() {
@@ -523,6 +506,7 @@ async function fetchGemeinde() {
             document.getElementById('ags-input').value = '';
             document.getElementById('ags-name-input').value = '';
             refreshDropdowns();
+            loadZensusState();
         } else {
             statusEl.textContent = '⚠ Fehlgeschlagen: ' + data.log.slice(-300);
             statusEl.style.color = 'var(--red)';

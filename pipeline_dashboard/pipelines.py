@@ -14,6 +14,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ETL_DIR = PROJECT_ROOT / "1_ETL"
 COMPUTE_DIR = PROJECT_ROOT / "2_COMPUTE"
+COMPUTE_INPUTS = COMPUTE_DIR / "computing_inputs"
 
 ETL_STEPS: list[tuple[str, str]] = [
     ("etl_schritt1_spatial_join.py", "1 · Spatial Join (LOD1)"),
@@ -58,6 +59,11 @@ def _push_build_args(params: dict, step_index: int, from_step: int) -> list[str]
     return ["--force"] if params.get("force") else []
 
 
+def _compute_build_args(params: dict, step_index: int, from_step: int) -> list[str]:
+    input_gpkg = params.get("input_gpkg", "")
+    return ["--input", input_gpkg] if input_gpkg else []
+
+
 PIPELINES: dict[str, dict] = {
     "etl": {
         "label": "ETL-Pipeline (1_ETL, 5 Schritte)",
@@ -73,8 +79,11 @@ PIPELINES: dict[str, dict] = {
         "label": "Compute (2_COMPUTE, Energiebilanz)",
         "cwd": COMPUTE_DIR,
         "steps": COMPUTE_STEPS,
-        "params": [],
-        "build_args": _no_args,
+        "params": [
+            {"name": "input_gpkg", "label": "Eingabe-GPKG (Compute)", "type": "file_select",
+             "upload_kind": "compute_inputs", "required": False},
+        ],
+        "build_args": _compute_build_args,
     },
     "push_to_db": {
         "label": "PostGIS-Import (push_to_db.py)",
@@ -112,3 +121,13 @@ def available_gpkgs() -> list[str]:
     if not d.is_dir():
         return []
     return sorted(str(p.relative_to(ETL_DIR)) for p in d.glob("*.gpkg"))
+
+
+def available_compute_inputs() -> list[str]:
+    """Dateinamen (nicht Pfade) aller .gpkg unter 2_COMPUTE/computing_inputs/ -- mehrere
+    Gemeinden können dort gleichzeitig liegen (jede ETL-Lauf legt per Schritt 5 eine
+    weitere ab, ohne vorherige zu löschen), compute_main.py würde ohne explizite Auswahl
+    sonst stillschweigend die zuletzt geänderte verarbeiten."""
+    if not COMPUTE_INPUTS.is_dir():
+        return []
+    return sorted(p.name for p in COMPUTE_INPUTS.glob("*.gpkg"))

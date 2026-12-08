@@ -43,6 +43,11 @@ def api_available_gpkgs():
     return jsonify(pipelines.available_gpkgs())
 
 
+@app.route("/api/compute/available-gpkgs")
+def api_available_compute_inputs():
+    return jsonify(pipelines.available_compute_inputs())
+
+
 # --- ALKIS-Gebäude per AGS/Name (WFS-Fetch statt Upload) ---
 
 @app.route("/api/ags/fetch", methods=["POST"])
