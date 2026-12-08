@@ -6,10 +6,12 @@ GeoSN-WFS, siehe app.py /api/ags/fetch) -- es gibt deshalb absichtlich KEINEN
 Gebäude-GPKG-Upload-Slot mehr. LOD1 ist aus dem Dashboard-Flow komplett raus -- LOD2
 deckt ganz Sachsen ab und wird als alleinige Höhenquelle genutzt. Der LOD2-Upload hier
 akzeptiert sowohl einzelne .gml-Kacheln als auch ein ZIP (wird serverseitig entpackt,
-siehe _extract_zip) und löst danach automatisch preprocessing_lod2_sachsen.py aus
-(siehe _run_lod2_preprocessing), kein manueller Zwischenschritt mehr. Zensus bleibt
-separat (einmaliger Cache-Button, siehe app.py /api/zensus/*), da es kein
-Gemeinde-spezifischer Upload ist.
+siehe _extract_zip), braucht KEINEN Gemeinde-Namen -- alle Kacheln landen zunächst flach
+in input/lod2_eingang/ und werden danach automatisch per räumlichem Abgleich den
+input/lod2/<Gemeinde>/-Ordnern zugeordnet (siehe _run_lod2_sortierung/sort_lod2_tiles.py),
+bevor preprocessing_lod2_sachsen.py läuft (siehe _run_lod2_preprocessing) -- kein manueller
+Zwischenschritt mehr. Zensus bleibt separat (einmaliger Cache-Button, siehe
+app.py /api/zensus/*), da es kein Gemeinde-spezifischer Upload ist.
 """
 
 from __future__ import annotations
@@ -25,7 +27,9 @@ import pipelines
 
 ETL_INPUT = pipelines.ETL_DIR / "input"
 LOD2_DIR = ETL_INPUT / "lod2"
+LOD2_EINGANG_DIR = ETL_INPUT / "lod2_eingang"
 LOD2_PREPROCESS_SCRIPT = LOD2_DIR / "preprocessing_lod2_sachsen.py"
+LOD2_SORT_SCRIPT = LOD2_DIR / "sort_lod2_tiles.py"
 
 LOD2_DOWNLOAD_PAGE = "https://www.geodaten.sachsen.de/batch-download-4719.html"
 
@@ -33,16 +37,17 @@ UPLOAD_SPEC: list[dict] = [
     {
         "key": "lod2",
         "label": "LOD2-CityGML (.gml oder .zip)",
-        "hint": f"ZIP oder einzelne .gml-Kacheln für EINE Gemeinde (Name unten angeben). LOD2 "
-                f"deckt ganz Sachsen ab und ist alleinige Höhenquelle -- kein LOD1-Upload mehr "
-                f"nötig. Kacheln bitte hier herunterladen: {LOD2_DOWNLOAD_PAGE} -- landen (nach "
-                f"automatischem Entpacken eines ZIPs) in input/lod2/<Gemeinde>/; "
-                f"preprocessing_lod2_sachsen.py läuft danach automatisch, um lod2_traufhoehe.gpkg "
-                f"neu zu erzeugen (verarbeitet dabei alle bisher hochgeladenen Gemeinden neu).",
+        "hint": f"ZIP(s) oder einzelne .gml-Kacheln -- einfach ALLE hier heruntergeladenen "
+                f"Kacheln reinwerfen, egal für welche Gemeinde(n): {LOD2_DOWNLOAD_PAGE}. Kein "
+                f"Gemeinde-Name nötig -- landen zunächst in input/lod2_eingang/, werden danach "
+                f"automatisch anhand ihrer tatsächlichen Lage den passenden "
+                f"input/lod2/<Gemeinde>/-Ordnern zugeordnet (sort_lod2_tiles.py, räumlicher "
+                f"Abgleich gegen die sächsischen Gemeindegrenzen) und preprocessing_lod2_sachsen.py "
+                f"läuft anschließend automatisch, um lod2_traufhoehe.gpkg neu zu erzeugen.",
         "accept": [".gml", ".zip"],
         "multiple": True,
-        "needs_gemeinde": True,
-        "target": "lod2/{gemeinde}",
+        "needs_gemeinde": False,
+        "target": "lod2_eingang",
     },
     {
         "key": "zensus",
@@ -108,6 +113,7 @@ def save_upload(kind: str, files, gemeinde: str | None) -> dict:
     result = {"kind": kind, "target_dir": str(target_dir.relative_to(ETL_INPUT)), "saved": saved}
 
     if kind == "lod2":
+        result["lod2_sortierung"] = _run_lod2_sortierung()
         result["lod2_preprocessing"] = _run_lod2_preprocessing()
 
     return result
@@ -128,6 +134,22 @@ def _extract_zip(zip_path: Path, target_dir: Path) -> list[str]:
                 out.write(src.read())
             extracted.append(str(dest.relative_to(ETL_INPUT)))
     return extracted
+
+
+def _run_lod2_sortierung() -> dict:
+    """Ordnet die in input/lod2_eingang/ liegenden Kacheln per räumlichem Abgleich den
+    input/lod2/<Gemeinde>/-Ordnern zu (siehe sort_lod2_tiles.py) -- läuft vor der eigentlichen
+    Preprocessing, die genau dieses Gemeinde-Unterordner-Layout erwartet."""
+    proc = subprocess.run(
+        [sys.executable, str(LOD2_SORT_SCRIPT)],
+        cwd=str(LOD2_DIR),
+        capture_output=True,
+        text=True,
+    )
+    return {
+        "ok": proc.returncode == 0,
+        "log": (proc.stdout or "") + (proc.stderr or ""),
+    }
 
 
 def _run_lod2_preprocessing() -> dict:
