@@ -18,6 +18,16 @@ RUN pip install --no-cache-dir -r requirements.txt flask gunicorn numpy
 # Application code
 COPY . .
 
+# Referenzkopie der 1_ETL/input/-Skripte außerhalb jedes Volume-Mounts (siehe
+# docker-entrypoint.sh/sync_etl_input_scripts.py) -- 1_ETL/input/ wird in
+# docker-compose.yml als named volume gemountet und von Docker nur beim allerersten
+# Start aus dem Image befüllt; ohne diese Referenz würde jedes spätere Image-Update
+# an Skripten unter 1_ETL/input/ vom alten Volume-Inhalt verdeckt bleiben.
+RUN cp -r 1_ETL/input /opt/etl_input_ref
+
+RUN chmod +x docker-entrypoint.sh
+ENTRYPOINT ["./docker-entrypoint.sh"]
+
 # Zwei Dienste aus demselben Image (siehe docker-compose.yml: Services 'web' und
 # 'dashboard' überschreiben command/working_dir jeweils) -- Standard-CMD bleibt die
 # Visualize-App für Abwärtskompatibilität, falls der Container ohne compose gestartet wird.
