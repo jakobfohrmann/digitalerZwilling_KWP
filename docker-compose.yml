@@ -1,3 +1,8 @@
+# 'image' + 'build' sind beide gesetzt, aber ohne pull_policy (Standard: 'missing') zieht
+# `docker compose up` ohne --build einfach das GHCR-Image, statt lokal zu bauen -- kein
+# Repo-Checkout nötig, diese Datei reicht allein. 'build: .' bleibt für lokale Entwicklung
+# (`docker compose up --build`), wenn man am Dockerfile/Code arbeitet und dafür ohnehin
+# den Checkout hat.
 name: digitalerZwilling_KWP
 
 services:
@@ -14,7 +19,6 @@ services:
   web:
     image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
     build: .
-    pull_policy: build
     ports:
       - "127.0.0.1:5555:8000"
     restart: unless-stopped
@@ -34,7 +38,6 @@ services:
   dashboard:
     image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
     build: .
-    pull_policy: build
     command: ["python", "pipeline_dashboard/app.py"]
     working_dir: /app
     ports:
