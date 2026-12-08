@@ -1,18 +1,22 @@
 """Drag-and-Drop-Uploads für ETL-Inputs -- ersetzt das manuelle Ablegen von Dateien unter
 1_ETL/input/..., siehe 1_ETL/WORKFLOW.md für die Original-Ordnerkonvention.
 
-ALKIS-Gebäude laufen NICHT mehr über Upload, sondern über fetch_gebaeude_wfs.py (AGS ->
-GeoSN-WFS, siehe app.py /api/ags/fetch). LOD1 ist aus dem Dashboard-Flow komplett raus --
-LOD2 deckt ganz Sachsen ab und wird als alleinige Höhenquelle genutzt. Der LOD2-Upload
-hier löst automatisch preprocessing_lod2_sachsen.py aus (siehe _run_lod2_preprocessing),
-kein manueller Zwischenschritt mehr. Zensus bleibt separat (einmaliger Cache-Button,
-siehe app.py /api/zensus/*), da es kein Gemeinde-spezifischer Upload ist.
+ALKIS-Gebäude laufen NICHT über Upload, sondern über fetch_gebaeude_wfs.py (AGS ->
+GeoSN-WFS, siehe app.py /api/ags/fetch) -- es gibt deshalb absichtlich KEINEN
+Gebäude-GPKG-Upload-Slot mehr. LOD1 ist aus dem Dashboard-Flow komplett raus -- LOD2
+deckt ganz Sachsen ab und wird als alleinige Höhenquelle genutzt. Der LOD2-Upload hier
+akzeptiert sowohl einzelne .gml-Kacheln als auch ein ZIP (wird serverseitig entpackt,
+siehe _extract_zip) und löst danach automatisch preprocessing_lod2_sachsen.py aus
+(siehe _run_lod2_preprocessing), kein manueller Zwischenschritt mehr. Zensus bleibt
+separat (einmaliger Cache-Button, siehe app.py /api/zensus/*), da es kein
+Gemeinde-spezifischer Upload ist.
 """
 
 from __future__ import annotations
 
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 from werkzeug.utils import secure_filename
@@ -23,26 +27,19 @@ ETL_INPUT = pipelines.ETL_DIR / "input"
 LOD2_DIR = ETL_INPUT / "lod2"
 LOD2_PREPROCESS_SCRIPT = LOD2_DIR / "preprocessing_lod2_sachsen.py"
 
+LOD2_DOWNLOAD_PAGE = "https://www.geodaten.sachsen.de/batch-download-4719.html"
+
 UPLOAD_SPEC: list[dict] = [
     {
-        "key": "gpkg_filtered",
-        "label": "Gefiltertes Gebäude-GPKG",
-        "hint": "Ergebnis von Vorbereitung 1 (preprocess_filter_gemeinde.py) -- eine .gpkg-Datei, "
-                "z. B. gebaeude_borsdorf.gpkg. Landet in input/grundkarte_liegenschaftskataster/gpkg_filtered/.",
-        "accept": [".gpkg"],
-        "multiple": False,
-        "needs_gemeinde": False,
-        "target": "grundkarte_liegenschaftskataster/gpkg_filtered",
-    },
-    {
         "key": "lod2",
-        "label": "LOD2-CityGML (.gml)",
-        "hint": "Eine oder mehrere .gml-Kacheln für EINE Gemeinde (Name unten angeben). LOD2 "
-                "deckt ganz Sachsen ab und ersetzt LOD1 als Höhenquelle -- genauere Dachformen, "
-                "kein separater LOD1-Upload mehr nötig. Landet in input/lod2/<Gemeinde>/; "
-                "preprocessing_lod2_sachsen.py läuft danach automatisch, um lod2_traufhoehe.gpkg "
-                "neu zu erzeugen (verarbeitet dabei alle bisher hochgeladenen Gemeinden neu).",
-        "accept": [".gml"],
+        "label": "LOD2-CityGML (.gml oder .zip)",
+        "hint": f"ZIP oder einzelne .gml-Kacheln für EINE Gemeinde (Name unten angeben). LOD2 "
+                f"deckt ganz Sachsen ab und ist alleinige Höhenquelle -- kein LOD1-Upload mehr "
+                f"nötig. Kacheln bitte hier herunterladen: {LOD2_DOWNLOAD_PAGE} -- landen (nach "
+                f"automatischem Entpacken eines ZIPs) in input/lod2/<Gemeinde>/; "
+                f"preprocessing_lod2_sachsen.py läuft danach automatisch, um lod2_traufhoehe.gpkg "
+                f"neu zu erzeugen (verarbeitet dabei alle bisher hochgeladenen Gemeinden neu).",
+        "accept": [".gml", ".zip"],
         "multiple": True,
         "needs_gemeinde": True,
         "target": "lod2/{gemeinde}",
@@ -102,7 +99,11 @@ def save_upload(kind: str, files, gemeinde: str | None) -> dict:
             )
         dest = target_dir / filename
         f.save(str(dest))
-        saved.append(str(dest.relative_to(ETL_INPUT)))
+        if ext == ".zip":
+            saved.extend(_extract_zip(dest, target_dir))
+            dest.unlink()
+        else:
+            saved.append(str(dest.relative_to(ETL_INPUT)))
 
     result = {"kind": kind, "target_dir": str(target_dir.relative_to(ETL_INPUT)), "saved": saved}
 
@@ -110,6 +111,23 @@ def save_upload(kind: str, files, gemeinde: str | None) -> dict:
         result["lod2_preprocessing"] = _run_lod2_preprocessing()
 
     return result
+
+
+def _extract_zip(zip_path: Path, target_dir: Path) -> list[str]:
+    """Entpackt nur *.gml aus dem ZIP direkt nach target_dir (flach, ohne Unterordner
+    aus dem ZIP zu übernehmen) -- GeoSN liefert die Kacheln oft mit Pfaden/Begleitdateien
+    (Metadaten, Lizenztexte), die wir hier nicht brauchen."""
+    extracted = []
+    with zipfile.ZipFile(zip_path) as zf:
+        for info in zf.infolist():
+            if info.is_dir() or not info.filename.lower().endswith(".gml"):
+                continue
+            name = secure_filename(Path(info.filename).name)
+            dest = target_dir / name
+            with zf.open(info) as src, open(dest, "wb") as out:
+                out.write(src.read())
+            extracted.append(str(dest.relative_to(ETL_INPUT)))
+    return extracted
 
 
 def _run_lod2_preprocessing() -> dict:

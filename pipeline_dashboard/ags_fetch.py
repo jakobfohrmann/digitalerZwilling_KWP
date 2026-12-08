@@ -45,9 +45,14 @@ def fetch_gemeinde(ags: str | None, name: str | None) -> dict:
         return {"ok": False, "log": log}
 
     if not zensus.is_cached():
-        log += "\n[Hinweis] Zensus-Rohdaten noch nicht gecacht -- 'Zensus cachen' ausführen, " \
-               "damit Schritt 4 (Baujahr) auch ohne Flächendenkmal-Treffer Werte liefert."
-        return {"ok": True, "log": log}
+        log += "\n[Hinweis] Zensus-Rohdaten noch nicht gecacht -- lade einmalig das bundesweite " \
+               "100m-Gitter (ca. 23 MB), das kann beim ersten Mal etwas dauern..."
+        cache_result = zensus.cache_bundesweit()
+        log += "\n" + cache_result["log"]
+        if not cache_result["ok"]:
+            log += "\n[WARNUNG] Zensus-Cache fehlgeschlagen -- Schritt 4 (Baujahr) läuft ohne Zensus-Gitter " \
+                   "weiter (nur Flächendenkmal-Treffer bekommen dann ein Baujahr)."
+            return {"ok": True, "log": log}
 
     try:
         with tempfile.TemporaryDirectory() as tmp:
