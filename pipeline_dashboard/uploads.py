@@ -10,8 +10,10 @@ siehe _extract_zip), braucht KEINEN Gemeinde-Namen -- alle Kacheln landen zunäc
 in input/lod2_eingang/ und werden danach automatisch per räumlichem Abgleich den
 input/lod2/<Gemeinde>/-Ordnern zugeordnet (siehe _run_lod2_sortierung/sort_lod2_tiles.py),
 bevor preprocessing_lod2_sachsen.py läuft (siehe _run_lod2_preprocessing) -- kein manueller
-Zwischenschritt mehr. Zensus bleibt separat (einmaliger Cache-Button, siehe
-app.py /api/zensus/*), da es kein Gemeinde-spezifischer Upload ist.
+Zwischenschritt mehr. Zensus-Baualtersklassen laufen ebenfalls NICHT über Upload --
+zensus_baualter.gpkg wird automatisch als Teil von "Gemeinde laden" erzeugt (Cache +
+Gemeinde-Zuschnitt, siehe ags_fetch.py/zensus.py); ein manueller Upload-Slot hier würde
+genau diese Datei überschreiben bzw. von ihr überschrieben werden.
 """
 
 from __future__ import annotations
@@ -48,16 +50,6 @@ UPLOAD_SPEC: list[dict] = [
         "multiple": True,
         "needs_gemeinde": False,
         "target": "lod2_eingang",
-    },
-    {
-        "key": "zensus",
-        "label": "Zensus-Baualtersklassen-GPKG",
-        "hint": "Ergebnis von Vorbereitung 2 (preprocess_zensus_baualter.py), typisch zensus_baualter.gpkg. "
-                "Landet in input/zensus_baualtersklassen/. Nötig für ETL-Schritt 4 (Baujahr), außer mit --no-gitter.",
-        "accept": [".gpkg"],
-        "multiple": False,
-        "needs_gemeinde": False,
-        "target": "zensus_baualtersklassen",
     },
     {
         "key": "flaechendenkmal",
