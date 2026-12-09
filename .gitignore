@@ -22,6 +22,7 @@ env/
 1_ETL/input/lod2/**/*.gml
 1_ETL/input/lod2/**/*.zip
 1_ETL/input/zensus_baualtersklassen/*.csv
+1_ETL/input/zensus_heiztraeger/*.csv
 1_ETL/output/*
 !1_ETL/output/.gitkeep
 !1_ETL/output/output_step1/
@@ -38,3 +39,5 @@ env/
 !1_ETL/output/output_step4/.gitkeep
 1_ETL/output/output_step5/*
 !1_ETL/output/output_step5/.gitkeep
+1_ETL/output/output_step6/*
+!1_ETL/output/output_step6/.gitkeep
