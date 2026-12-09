@@ -18,12 +18,14 @@ RUN pip install --no-cache-dir -r requirements.txt flask gunicorn numpy
 # Application code
 COPY . .
 
-# Referenzkopie der 1_ETL/input/-Skripte außerhalb jedes Volume-Mounts (siehe
-# docker-entrypoint.sh/sync_etl_input_scripts.py) -- 1_ETL/input/ wird in
-# docker-compose.yml als named volume gemountet und von Docker nur beim allerersten
-# Start aus dem Image befüllt; ohne diese Referenz würde jedes spätere Image-Update
-# an Skripten unter 1_ETL/input/ vom alten Volume-Inhalt verdeckt bleiben.
+# Referenzkopien außerhalb jedes Volume-Mounts (siehe docker-entrypoint.sh/
+# sync_etl_input_scripts.py) -- sowohl 1_ETL/input/ als auch computing_inputs/ sind in
+# docker-compose.yml als named volumes gemountet und werden von Docker nur beim
+# allerersten Start aus dem Image befüllt; ohne diese Referenzen blieben spätere
+# Image-Updates an Skripten (1_ETL/input/) oder Referenzdaten (params_klima_*,
+# z.B. anlagenkennwerte_groeger.CSV) vom alten Volume-Inhalt verdeckt.
 RUN cp -r 1_ETL/input /opt/etl_input_ref
+RUN cp -r "2_COMPUTE/computing_inputs/params_klima_gebäudetypologie" /opt/params_klima_ref
 
 RUN chmod +x docker-entrypoint.sh
 ENTRYPOINT ["./docker-entrypoint.sh"]

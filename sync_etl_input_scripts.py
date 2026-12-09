@@ -1,38 +1,50 @@
 #!/usr/bin/env python3
-"""Kopiert bei jedem Container-Start alle *.py-Dateien aus der zur Build-Zeit gebackenen
-Referenzkopie (REF_DIR, außerhalb jedes Volume-Mounts) in den tatsächlichen,
-per Docker-Volume persistenten 1_ETL/input/-Baum.
+"""Kopiert bei jedem Container-Start Referenzdateien aus zur Build-Zeit gebackenen
+Kopien (außerhalb jedes Volume-Mounts) in die tatsächlichen, per Docker-Volume
+persistenten Pfade.
 
-Hintergrund: docker-compose.yml mountet 1_ETL/input/ als named volume (Upload-Ziel für
-LOD2/Zensus/Flächendenkmal/ALKIS-Fetch, siehe pipeline_dashboard/uploads.py). Docker
-befüllt ein named volume nur beim ALLERERSTEN Start aus dem Image -- jedes spätere
-Image-Update mit geändertem/neuem Code unter 1_ETL/input/ (z.B. ein neues
-Preprocessing-Skript) würde sonst stillschweigend vom alten, bereits im Volume
-liegenden Stand verdeckt und nie ankommen. Dieses Skript gleicht das bei jedem
-Container-Start wieder an -- nur *.py wird überschrieben, alle Daten/Uploads/Caches
-bleiben unberührt."""
+Hintergrund: mehrere Pfade unter 1_ETL/input/ und 2_COMPUTE/computing_inputs/ sind in
+docker-compose.yml als named volumes gemountet (Upload-Ziele bzw. Compute-Inputs,
+siehe pipeline_dashboard/uploads.py). Docker befüllt ein named volume nur beim
+ALLERERSTEN Start aus dem Image -- jedes spätere Image-Update an Dateien unter diesen
+Pfaden (neue/geänderte Skripte, neue Referenzdaten wie anlagenkennwerte_groeger.CSV)
+bliebe sonst stillschweigend vom alten, bereits im Volume liegenden Stand verdeckt und
+käme nie an. Dieses Skript gleicht das bei jedem Container-Start wieder an.
+
+Jeder SYNC_JOBS-Eintrag ist (ref_dir, live_dir, pattern) -- nur Dateien, die zum
+Pattern passen, werden überschrieben, alles andere im live_dir (Uploads/Caches/
+Gemeinde-Ausgaben) bleibt unberührt:
+  - 1_ETL/input/**/*.py   -- Preprocessing-/Fetch-Skripte (siehe Dockerfile)
+  - params_klima_gebäudetypologie/*  -- generische DIN/TABULA-Referenzdaten (CSV/XLSX),
+    liegen unter dem volume-gemounteten computing_inputs/, sind aber Code-Begleitdaten,
+    keine Gemeinde-spezifischen Compute-Ergebnisse -- deshalb hier komplett (nicht nur
+    *.py) synchronisiert."""
 
 from __future__ import annotations
 
 import shutil
 from pathlib import Path
 
-REF_DIR = Path("/opt/etl_input_ref")
-LIVE_DIR = Path("/app/1_ETL/input")
+SYNC_JOBS: list[tuple[Path, Path, str]] = [
+    (Path("/opt/etl_input_ref"), Path("/app/1_ETL/input"), "*.py"),
+    (Path("/opt/params_klima_ref"), Path("/app/2_COMPUTE/computing_inputs/params_klima_gebäudetypologie"), "*"),
+]
 
 
 def main() -> int:
-    if not REF_DIR.is_dir():
-        return 0
-
-    n = 0
-    for src in REF_DIR.rglob("*.py"):
-        rel = src.relative_to(REF_DIR)
-        dest = LIVE_DIR / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
-        n += 1
-    print(f"[sync_etl_input_scripts] {n} *.py-Dateien nach {LIVE_DIR} synchronisiert.")
+    for ref_dir, live_dir, pattern in SYNC_JOBS:
+        if not ref_dir.is_dir():
+            continue
+        n = 0
+        for src in ref_dir.rglob(pattern):
+            if not src.is_file():
+                continue
+            rel = src.relative_to(ref_dir)
+            dest = live_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            n += 1
+        print(f"[sync_etl_input_scripts] {n} Datei(en) ({pattern}) nach {live_dir} synchronisiert.")
     return 0
 
 
