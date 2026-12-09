@@ -108,7 +108,7 @@
         <h1>Energiezwilling für sächsische Kommunen — Pipeline-Dashboard</h1>
         <p>Input-Dateien hochladen, ETL/Compute/PostGIS-Import starten, live verfolgen, planen.</p>
     </div>
-    <nav><a id="map-link" href="#" target="_blank">→ Karte öffnen</a></nav>
+    <nav><a id="map-link" href="#" target="_blank" data-map-url="{{ map_url }}">→ Karte öffnen</a></nav>
 </header>
 <div class="wrap">
 
@@ -619,9 +619,14 @@ document.addEventListener('click', (e) => {
 });
 
 (async function init() {
-    // Karte läuft als eigener Service/Port (docker-compose: Service 'web', Standard-Host-Port
-    // 5555) -- kein Flask-Endpoint dieser App, daher per JS aus dem aktuellen Host berechnet.
-    document.getElementById('map-link').href = `${location.protocol}//${location.hostname}:5555/`;
+    // Karte läuft als eigener Service (docker-compose: Service 'web') -- kein Flask-Endpoint
+    // dieser App. Im einfachen Standard-Setup (ein Host, nur Port 5555 unterschiedlich)
+    // reicht die Annahme "gleicher Hostname, Port 5555". Läuft die Karte über einen
+    // eigenen Reverse-Proxy-Hostnamen (z.B. eigene Subdomain), liefert app.py die echte
+    // URL über MAP_URL/data-map-url, die hat Vorrang.
+    const mapLink = document.getElementById('map-link');
+    const mapUrlOverride = mapLink.dataset.mapUrl;
+    mapLink.href = mapUrlOverride || `${location.protocol}//${location.hostname}:5555/`;
     await loadZensusState();
     await loadUploadSpec();
     await loadAvailableGpkgs();

@@ -11,6 +11,7 @@ Start (Docker): siehe docker-compose.yml, Service 'dashboard'.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import time
 
@@ -27,10 +28,18 @@ import zensus
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024 * 1024  # 2 GB -- LOD1/LOD2-GML-Kacheln können groß sein
 
+# Dashboard und Karte (Service 'web') laufen im einfachen docker-compose-Setup auf
+# demselben Host, nur Port 5555 -- das Standard-Compose-File braucht dafür keine
+# Konfiguration, siehe dashboard.html (errät das aus dem Hostnamen). Sobald beide
+# Services aber über unterschiedliche Reverse-Proxy-Hostnamen laufen (z.B. eigene
+# Subdomains hinter Caddy, wie im Test-Deployment), stimmt diese Annahme nicht mehr --
+# MAP_URL als Override setzen, um die echte URL direkt vorzugeben.
+MAP_URL = os.environ.get("MAP_URL", "")
+
 
 @app.route("/")
 def index():
-    return render_template("dashboard.html")
+    return render_template("dashboard.html", map_url=MAP_URL)
 
 
 @app.route("/api/pipelines")
