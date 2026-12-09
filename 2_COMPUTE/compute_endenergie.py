@@ -20,7 +20,11 @@ Quellen:
 
 Neue Ausgabespalten:
   endenergie_heizung_kwh / endenergie_ww_kwh   Endenergie je Komponente [kWh/a]
-  energietraeger          Interner Schlüssel für ENERGIETRAEGER_PARAMS (erdgas/heizoel/…)
+  energietraeger_erzeuger_key  Interner Schlüssel für ENERGIETRAEGER_PARAMS (erdgas/heizoel/…) --
+                                eigene Spalte, NICHT dieselbe wie die ETL-Spalte `energietraeger`
+                                (Zensus-Vokabular, z.B. "Gas"/"Fernwaerme"): die bleibt im
+                                Output unverändert, damit Karte/Override-System (3_VISUALIZE,
+                                shared/overrides.py) weiterhin die ursprüngliche ETL-Kategorie lesen.
   erzeuger_code           NK/BK/LWW/eS/FW/P (siehe ERZEUGER_COLS)
   uebergabe_typ           P (Plattenheizkörper) / F (Fußboden) / eS (Elektro)
   datenquelle             "Zensus" oder "Fallback" (kein SSF-Pfad in ENEKA Karl)
@@ -363,17 +367,9 @@ def compute(gpkg_path: Path, output_path: Path, anlagenkennwerte_csv: Path = ANL
     if not hat_qh:
         print("Warnung: ga_qH nicht gefunden — bitte compute_main.py zuerst ausführen.", file=sys.stderr)
 
-    # ETL-Eingabespalte sichern, BEVOR sie unten als Ausgabespalte überschrieben wird --
-    # beide heißen "energietraeger", haben aber unterschiedliches Vokabular (ETL:
-    # Zensus-Kategorien wie "Gas"/"Fernwaerme"; hier: interne ENERGIETRAEGER_PARAMS-
-    # Schlüssel wie "erdgas"/"fernwaerme").
-    energietraeger_input = (
-        gdf["energietraeger"].copy() if "energietraeger" in gdf.columns else pd.Series(None, index=gdf.index)
-    )
-
     gdf["endenergie_heizung_kwh"] = np.nan
     gdf["endenergie_ww_kwh"] = np.nan
-    gdf["energietraeger"] = ""
+    gdf["energietraeger_erzeuger_key"] = ""
     gdf["erzeuger_code"] = ""
     gdf["uebergabe_typ"] = ""
     gdf["datenquelle"] = ""
@@ -402,7 +398,7 @@ def compute(gpkg_path: Path, output_path: Path, anlagenkennwerte_csv: Path = ANL
             n_kein_qh += 1
             continue
 
-        fb = _zensus_fallback_erzeuger(energietraeger_input.get(idx), row.get("baujahr"))
+        fb = _zensus_fallback_erzeuger(row.get("energietraeger"), row.get("baujahr"))
         if fb is None:
             erzeuger_code = FALLBACK_ERZEUGER_CODE
             ssf_brenn = None
@@ -443,7 +439,7 @@ def compute(gpkg_path: Path, output_path: Path, anlagenkennwerte_csv: Path = ANL
 
         gdf.at[idx, "endenergie_heizung_kwh"] = round(QH_end, 1)
         gdf.at[idx, "endenergie_ww_kwh"] = round(QTW_end, 1)
-        gdf.at[idx, "energietraeger"] = traeger or ""
+        gdf.at[idx, "energietraeger_erzeuger_key"] = traeger or ""
         gdf.at[idx, "erzeuger_code"] = erzeuger_code
         gdf.at[idx, "uebergabe_typ"] = uebergabe
         gdf.at[idx, "datenquelle"] = "Fallback" if ist_fallback else "Zensus"

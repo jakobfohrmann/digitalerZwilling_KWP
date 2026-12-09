@@ -32,6 +32,11 @@ services:
     env_file:
       - path: .env
         required: false
+    volumes:
+      # Eigenes, schmales Volume (nicht das breite etl_input, das 'dashboard' hat) --
+      # 'web' braucht nur Schreibzugriff auf die Override-Historie (Karten-Edits,
+      # siehe shared/overrides.py), keinen Zugriff auf Upload-/Zensus-/LOD2-Daten.
+      - overrides:/app/1_ETL/input/overrides
     depends_on:
       - db
 
@@ -63,6 +68,9 @@ services:
       - etl_logs:/app/1_ETL/logs
       - compute_inputs:/app/2_COMPUTE/computing_inputs
       - compute_outputs:/app/2_COMPUTE/computing_outputs
+      # Separat gemountet (nicht Teil von etl_input), damit 'web' denselben Pfad ohne
+      # den Rest von etl_input teilen kann -- siehe Kommentar beim 'web'-Service.
+      - overrides:/app/1_ETL/input/overrides
     depends_on:
       - db
 
@@ -73,3 +81,4 @@ volumes:
   etl_logs:
   compute_inputs:
   compute_outputs:
+  overrides:

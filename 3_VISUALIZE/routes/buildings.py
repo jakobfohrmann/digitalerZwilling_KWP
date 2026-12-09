@@ -17,6 +17,7 @@ from services.color_service import (
     get_color_for_baualtersklasse, SPEZ_SCENARIO_COLUMN_MAP,
 )
 from shared.helpers import baujahr_to_baualtersklasse
+from shared.overrides import EDITABLE_ATTRS, record_override
 
 import services.data_service as ds
 
@@ -97,7 +98,7 @@ def get_building(building_id: str):
             load_data()
         gdf = ds.buildings_data
 
-        id_col = next((c for c in ['lod1_gml_id', 'identifikator', 'id', 'fid', 'objectid'] if c in gdf.columns), None)
+        id_col = next((c for c in ['OI', 'lod1_gml_id', 'identifikator', 'id', 'fid', 'objectid'] if c in gdf.columns), None)
         if id_col is None:
             return jsonify({'error': 'Keine ID-Spalte gefunden'}), 400
 
@@ -131,12 +132,77 @@ def get_building(building_id: str):
             'gebaeudetyp': str(row['gebaeudetyp']) if pd.notna(row.get('gebaeudetyp')) else None,
             'bezugsflaeche': float(row['bezugsflaeche']) if pd.notna(row.get('bezugsflaeche')) else None,
             'geschossanzahl': geschossanzahl,
+            'energietraeger': str(row['energietraeger']) if pd.notna(row.get('energietraeger')) and str(row.get('energietraeger')) else None,
             'baualtersklasse': str(row['baualtersklasse']) if pd.notna(row.get('baualtersklasse')) else None,
             'spez_waermebedarf_unsaniert': float(row['ga_qH']) if pd.notna(row.get('ga_qH')) else None,
             'spez_waermebedarf_saniert': float(row['ga_qH_saniert']) if pd.notna(row.get('ga_qH_saniert')) else None,
             'spez_waermebedarf': float(ga_qh_sim) if pd.notna(ga_qh_sim) else (float(row['ga_qH']) if pd.notna(row.get('ga_qH')) else None),
             'waermebedarf': float(g_qh_sim) if pd.notna(g_qh_sim) else (float(row['g_QH']) if pd.notna(row.get('g_QH')) else None),
         })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+_ENERGIETRAEGER_OPTIONS = [
+    "Gas", "Heizoel", "Holz_Holzpellets", "Biomasse_Biogas",
+    "Solar_Geothermie_Waermepumpen", "Strom", "Kohle", "Fernwaerme", "kein_Energietraeger",
+]
+_GEBAEUDETYP_OPTIONS = ["EFH", "RH", "MFH", "GMH", "HH"]
+
+
+@buildings_bp.route('/api/building-override-options')
+def get_override_options():
+    return jsonify({
+        'editable_attrs': list(EDITABLE_ATTRS.keys()),
+        'gebaeudetyp_options': _GEBAEUDETYP_OPTIONS,
+        'energietraeger_options': _ENERGIETRAEGER_OPTIONS,
+    })
+
+
+@buildings_bp.route('/api/building/<building_id>/override', methods=['POST'])
+def override_building(building_id: str):
+    """Schreibt eine manuelle Korrektur (Ortskenntnis) in die fortlaufende Override-
+    Historie der Gemeinde (siehe shared/overrides.py) und aktualisiert den In-Memory-
+    Gebäudebestand sofort, damit die Karte die Änderung ohne Neuladen zeigt. Die
+    eigentliche Neuberechnung (TABULA-Referenz etc.) passiert erst beim nächsten
+    ETL-Lauf (Schritt 7) -- bis dahin zeigt die Karte den rohen Override-Wert, nicht
+    neu berechnete Folgewerte."""
+    try:
+        if ds.buildings_data is None:
+            load_data()
+        gdf = ds.buildings_data
+
+        payload = request.json or {}
+        attribut = str(payload.get('attribut', '')).strip()
+        neuer_wert = payload.get('neuer_wert')
+        bearbeiter = payload.get('bearbeiter')
+        notiz = payload.get('notiz')
+
+        if attribut not in EDITABLE_ATTRS:
+            return jsonify({'error': f"Attribut '{attribut}' ist nicht editierbar (erlaubt: {list(EDITABLE_ATTRS)})"}), 400
+
+        id_col = next((c for c in ['OI', 'lod1_gml_id', 'identifikator', 'id', 'fid', 'objectid'] if c in gdf.columns), None)
+        if id_col is None:
+            return jsonify({'error': 'Keine ID-Spalte gefunden'}), 400
+
+        mask = gdf[id_col].astype(str) == str(building_id)
+        if not mask.any():
+            return jsonify({'error': f'Gebäude {building_id} nicht gefunden'}), 404
+        if 'AGS' not in gdf.columns:
+            return jsonify({'error': 'Keine AGS-Spalte -- Gemeinde nicht bestimmbar'}), 400
+
+        ags = str(gdf.loc[mask, 'AGS'].iloc[0])
+        alter_wert = gdf.loc[mask, attribut].iloc[0] if attribut in gdf.columns else None
+
+        record_override(ags, str(building_id), attribut, alter_wert, neuer_wert, bearbeiter=bearbeiter, notiz=notiz)
+
+        if attribut in gdf.columns:
+            gdf.loc[mask, attribut] = neuer_wert
+        else:
+            gdf[attribut] = None
+            gdf.loc[mask, attribut] = neuer_wert
+
+        return jsonify({'ok': True, 'ags': ags, 'attribut': attribut, 'neuer_wert': neuer_wert}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

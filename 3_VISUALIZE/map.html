@@ -239,7 +239,16 @@
         .popup-content tr:last-child td {
             border-bottom: none;
         }
-        
+
+        .ov-edit-btn {
+            border: none; background: none; cursor: pointer; opacity: 0.45;
+            font-size: 12px; padding: 0 2px; vertical-align: middle;
+        }
+        .ov-edit-btn:hover { opacity: 1; }
+        .ov-input { font-size: 12px; padding: 2px 4px; max-width: 110px; }
+        .ov-save-status { font-size: 11px; color: #6b7684; }
+        .ov-hint { font-size: 11px; color: #6b7684; font-style: italic; font-weight: 400 !important; }
+
         /* Legend positioning - fixed in bottom right corner */
         #legend-container {
             position: fixed;
@@ -565,6 +574,14 @@
         let currentLayer = null;
         let selectedDataFile = null;
         let activeSpezScenario = 'unsaniert';
+        let overrideOptions = { gebaeudetyp_options: [], energietraeger_options: [] };
+
+        function loadOverrideOptions() {
+            return fetch('/api/building-override-options')
+                .then(r => r.json())
+                .then(data => { if (!data.error) overrideOptions = data; })
+                .catch(() => {});
+        }
         
         // Style-Funktion basierend auf Layer-Typ
         function getStyle(feature, layerType) {
@@ -584,7 +601,7 @@
             
             // Lade detaillierte Gebäudeinformationen beim Klick
             layer.on('click', function(e) {
-                const buildingId = props.lod1_gml_id || props.identifikator || props.id || props.fid;
+                const buildingId = props.OI || props.lod1_gml_id || props.identifikator || props.id || props.fid;
                 if (buildingId) {
                     loadBuildingDetails(buildingId, e.latlng);
                 } else {
@@ -662,22 +679,98 @@
         }
         
         // Zeige Popup mit Gebäudeinformationen
+        // Baut eine editierbare Tabellenzeile: Anzeigewert + Stift-Button, der per
+        // startEdit() in Input/Select + Speichern/Abbrechen umschaltet. rawValue wird
+        // (nicht formatiert) im data-value-Attribut gehalten, damit das Edit-Feld mit
+        // dem echten Wert startet, auch wenn die Anzeige gerundet/formatiert ist.
+        function editableRow(buildingId, attr, label, rawValue, displayValue, type, options) {
+            const safeRaw = (rawValue === null || rawValue === undefined) ? '' : String(rawValue);
+            const shown = (displayValue === null || displayValue === undefined) ? '<em>–</em>' : displayValue;
+            return `<tr data-attr="${attr}">
+                <td><strong>${label}:</strong></td>
+                <td>
+                    <span class="ov-view" data-raw="${safeRaw}" data-type="${type}" data-options='${JSON.stringify(options || [])}'>
+                        ${shown}
+                        <button type="button" class="ov-edit-btn" title="Bearbeiten"
+                            onclick="startEdit(this, '${buildingId}', '${attr}')">✎</button>
+                    </span>
+                </td>
+            </tr>`;
+        }
+
+        function startEdit(btn, buildingId, attr) {
+            const span = btn.parentElement;
+            const td = span.parentElement;
+            const raw = span.dataset.raw;
+            const type = span.dataset.type;
+            const options = JSON.parse(span.dataset.options || '[]');
+
+            let inputHtml;
+            if (type === 'select') {
+                inputHtml = `<select class="ov-input">` +
+                    options.map(o => `<option value="${o}" ${o === raw ? 'selected' : ''}>${o}</option>`).join('') +
+                    `</select>`;
+            } else {
+                inputHtml = `<input class="ov-input" type="number" value="${raw}" step="1">`;
+            }
+
+            td.innerHTML = `
+                ${inputHtml}
+                <button type="button" onclick="saveOverrideEdit(this, '${buildingId}', '${attr}')">✓</button>
+                <button type="button" onclick="cancelEdit(this)">✕</button>
+                <span class="ov-save-status"></span>
+            `;
+            td.dataset.origHtml = '';
+        }
+
+        function cancelEdit(btn) {
+            // Popup mit den zuletzt vom Server bestätigten Werten neu laden statt den
+            // alten DOM-Zustand zu rekonstruieren -- einfacher und immer konsistent.
+            map.closePopup();
+        }
+
+        function saveOverrideEdit(btn, buildingId, attr) {
+            const td = btn.parentElement;
+            const input = td.querySelector('.ov-input');
+            const statusEl = td.querySelector('.ov-save-status');
+            const neuerWert = input.value;
+            statusEl.textContent = ' …speichert';
+
+            fetch(`/api/building/${buildingId}/override`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ attribut: attr, neuer_wert: neuerWert }),
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        statusEl.textContent = ' ⚠ ' + data.error;
+                        statusEl.style.color = '#c0392b';
+                        return;
+                    }
+                    // Popup mit frischen Daten neu aufbauen, damit abgeleitete Anzeigen
+                    // (z.B. Baualtersklasse aus Baujahr) konsistent bleiben.
+                    const latlng = map.getCenter();
+                    loadBuildingDetails(buildingId, map._lastClickLatLng || latlng);
+                })
+                .catch(e => {
+                    statusEl.textContent = ' ⚠ Fehler: ' + e;
+                    statusEl.style.color = '#c0392b';
+                });
+        }
+
         function showPopup(buildingData, latlng) {
             let content = '<div class="popup-content"><h3>Gebäude</h3><table>';
-            
+
             if (buildingData) {
-                if (buildingData.baujahr !== null && buildingData.baujahr !== undefined) {
-                    content += `<tr><td><strong>Baujahr:</strong></td><td>${buildingData.baujahr}</td></tr>`;
-                }
-                if (buildingData.gebaeudetyp) {
-                    content += `<tr><td><strong>Gebäudetyp:</strong></td><td>${buildingData.gebaeudetyp}</td></tr>`;
-                }
-                if (buildingData.bezugsflaeche !== null && buildingData.bezugsflaeche !== undefined) {
-                    content += `<tr><td><strong>Bezugsfläche:</strong></td><td>${buildingData.bezugsflaeche.toFixed(0)} m²</td></tr>`;
-                }
-                if (buildingData.geschossanzahl !== null && buildingData.geschossanzahl !== undefined) {
-                    content += `<tr><td><strong>Geschossanzahl:</strong></td><td>${buildingData.geschossanzahl}</td></tr>`;
-                }
+                const id = buildingData.id;
+                content += editableRow(id, 'baujahr', 'Baujahr', buildingData.baujahr, buildingData.baujahr ?? null, 'number');
+                content += editableRow(id, 'gebaeudetyp', 'Gebäudetyp', buildingData.gebaeudetyp, buildingData.gebaeudetyp, 'select', overrideOptions.gebaeudetyp_options);
+                content += editableRow(id, 'bezugsflaeche', 'Bezugsfläche', buildingData.bezugsflaeche,
+                    (buildingData.bezugsflaeche !== null && buildingData.bezugsflaeche !== undefined) ? `${buildingData.bezugsflaeche.toFixed(0)} m²` : null, 'number');
+                content += editableRow(id, 'anzahl_geschosse', 'Geschossanzahl', buildingData.geschossanzahl, buildingData.geschossanzahl ?? null, 'number');
+                content += editableRow(id, 'energietraeger', 'Energieträger', buildingData.energietraeger, buildingData.energietraeger, 'select', overrideOptions.energietraeger_options);
+
                 if (buildingData.spez_waermebedarf_unsaniert !== null && buildingData.spez_waermebedarf_unsaniert !== undefined) {
                     content += `<tr style="background: #f8f9fa;"><td><strong>Spez. Wärmebedarf (unsaniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_unsaniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
                 }
@@ -687,13 +780,15 @@
                 if (buildingData.baualtersklasse) {
                     content += `<tr><td><strong>Baualtersklasse:</strong></td><td>${buildingData.baualtersklasse}</td></tr>`;
                 }
+                content += `<tr><td colspan="2" class="ov-hint">✎ antippen, um einen Wert manuell zu korrigieren -- fließt beim nächsten Gemeinde-Lauf dauerhaft ein.</td></tr>`;
             } else {
                 content += '<tr><td colspan="2">Keine Details verfügbar</td></tr>';
             }
-            
+
             content += '</table></div>';
-            
-            L.popup()
+
+            map._lastClickLatLng = latlng;
+            L.popup({ maxWidth: 320 })
                 .setLatLng(latlng)
                 .setContent(content)
                 .openOn(map);
@@ -1421,6 +1516,7 @@
             });
         });
         loadKlimaOptions();
+        loadOverrideOptions();
     </script>
 </body>
 </html>
