@@ -16,7 +16,26 @@
     header nav a { color: var(--blue); text-decoration: none; font-size: 0.85rem; margin-left: 16px; }
     .wrap { max-width: 1200px; margin: 0 auto; padding: 20px 24px 60px; }
     section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px; margin-bottom: 20px; }
-    section h2 { margin: 0 0 14px; font-size: 1.05rem; }
+    section h2 { margin: 0 0 14px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+
+    /* Info-Icons statt Fließtext-Erklärungen -- Klick/Tap öffnet ein Popover direkt
+       neben dem jeweiligen Feld/Schritt, damit die Oberfläche nicht von Erklärtext
+       zugestopft wird. */
+    .info-icon {
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--muted);
+        color: var(--muted); font-size: 0.68rem; font-family: Georgia, "Times New Roman", serif;
+        font-style: italic; cursor: pointer; position: relative; user-select: none;
+    }
+    .info-icon:hover, .info-icon.open { background: var(--blue); color: #fff; border-color: var(--blue); }
+    .info-popover {
+        display: none; position: absolute; z-index: 30; top: 22px; left: 0; width: 260px;
+        background: var(--ink); color: #f1f3f5; font-size: 0.78rem; font-style: normal;
+        font-weight: 400; text-align: left; line-height: 1.45; padding: 10px 12px;
+        border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,0.28);
+    }
+    .info-icon.open .info-popover { display: block; }
+    .field-label { display: flex; align-items: center; gap: 5px; }
     .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; }
     .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
     .field label { color: var(--muted); }
@@ -48,11 +67,13 @@
     .node.cancelled { border-color: var(--orange); background: #fbf3df; }
     @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(47,95,130,0.35); } 50% { box-shadow: 0 0 0 6px rgba(47,95,130,0.0); } }
 
-    #log {
+    .log-box {
         background: #12161b; color: #d7dde3; font-family: "SF Mono", Consolas, monospace; font-size: 0.78rem;
-        padding: 12px; border-radius: 6px; height: 280px; overflow-y: auto; white-space: pre-wrap;
+        padding: 12px; border-radius: 6px; height: 220px; overflow-y: auto; white-space: pre-wrap;
     }
-    #log .step-header { color: #7fb0d2; margin-top: 8px; }
+    .log-box .step-header { color: #7fb0d2; margin-top: 8px; }
+    .pipeline-block + .pipeline-block { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--border); }
+    .pipeline-block h3 { margin: 0 0 12px; font-size: 0.95rem; }
 
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
     th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
@@ -72,7 +93,8 @@
         font-size: 0.82rem; color: var(--muted); transition: border-color .15s, background .15s; cursor: pointer;
     }
     .dropzone.dragover { border-color: var(--blue); background: #eaf1f6; color: var(--ink); }
-    .dropzone .title { font-weight: 600; color: var(--ink); margin-bottom: 6px; font-size: 0.88rem; }
+    .dropzone .title { font-weight: 600; color: var(--ink); margin-bottom: 6px; font-size: 0.88rem; display: flex; align-items: center; justify-content: center; gap: 6px; }
+    .dropzone .info-popover { text-align: left; }
     .dropzone .hint-text { margin-top: 6px; }
     .dropzone input[type="text"] { width: 100%; margin-top: 8px; }
     .dropzone .status { margin-top: 8px; font-size: 0.78rem; }
@@ -91,8 +113,9 @@
 <div class="wrap">
 
     <section>
-        <h2>1. Gemeinde laden (ALKIS-Gebäude per WFS)</h2>
-        <div class="hint" style="margin-bottom:10px">Kein Upload nötig -- Gebäude werden direkt vom offenen GeoSN-ALKIS-WFS geholt und als gefiltertes GPKG abgelegt (ersetzt preprocess_filter_gemeinde.py). Beim ersten Aufruf werden einmalig alle sächsischen Gemeindegrenzen gecacht (paar Sekunden), danach ist der Abruf schnell. Die bundesweiten Zensus-Baualtersklassen (~210 MB, Status unten) werden beim allerersten "Gebäude laden" automatisch mitgecacht und danach automatisch auf jede geladene Gemeinde zugeschnitten -- kein separater Schritt nötig.</div>
+        <h2>1. Gemeinde laden
+            <span class="info-icon">i<span class="info-popover">Lädt Gebäude direkt vom offenen GeoSN-ALKIS-WFS -- kein manueller Download/Upload nötig. Beim allerersten Aufruf werden einmalig alle sächsischen Gemeindegrenzen UND die bundesweiten Zensus-Baualtersklassen (~210 MB) gecacht, danach läuft jeder weitere Abruf schnell. Die Zensus-Daten werden automatisch auf die jeweils geladene Gemeinde zugeschnitten.</span></span>
+        </h2>
         <div class="row">
             <div class="field">
                 <label for="ags-input">AGS (amtlicher Gemeindeschlüssel)</label>
@@ -106,7 +129,6 @@
         </div>
         <div id="ags-status" class="hint" style="margin-top:8px"></div>
         <div id="zensus-cache-state" class="hint" style="margin-top:4px">Zensus-Status: lädt …</div>
-        <div id="zensus-status" class="hint" style="margin-top:4px"></div>
     </section>
 
     <section>
@@ -116,22 +138,7 @@
 
     <section>
         <h2>3. Lauf starten</h2>
-        <div class="row">
-            <div class="field">
-                <label for="pipeline-select">Pipeline</label>
-                <select id="pipeline-select"></select>
-            </div>
-            <div id="param-fields" class="row"></div>
-            <button id="start-btn" onclick="startRun()">▶ Starten</button>
-            <button id="cancel-btn" class="secondary danger" style="display:none" onclick="cancelCurrentRun()">■ Abbrechen</button>
-        </div>
-        <div id="start-error" class="hint" style="color:var(--red)"></div>
-    </section>
-
-    <section>
-        <h2>Ausführung</h2>
-        <div class="graph-scroll"><div class="graph" id="graph"></div></div>
-        <div id="log"></div>
+        <div id="pipeline-runs"></div>
     </section>
 
     <section>
@@ -157,12 +164,13 @@
                 <input id="sched-label" placeholder="z.B. Nächtlicher Borsdorf-Lauf">
             </div>
             <div class="field">
-                <label for="sched-cron">Cron-Ausdruck</label>
+                <label class="field-label" for="sched-cron">Cron-Ausdruck
+                    <span class="info-icon">i<span class="info-popover">Format: Minute Stunde Tag Monat Wochentag — "0 2 * * *" = täglich 02:00 Uhr.</span></span>
+                </label>
                 <input id="sched-cron" placeholder="0 2 * * *" style="min-width:140px">
             </div>
             <button onclick="createSchedule()">+ Schedule anlegen</button>
         </div>
-        <div class="hint">Format: Minute Stunde Tag Monat Wochentag — "0 2 * * *" = täglich 02:00 Uhr.</div>
         <div id="sched-error" class="hint" style="color:var(--red)"></div>
     </section>
 
@@ -170,8 +178,6 @@
 
 <script>
 let PIPELINES = {};
-let currentRunId = null;
-let currentEventSource = null;
 let availableGpkgs = [];
 let availableComputeInputs = [];
 
@@ -180,22 +186,56 @@ async function loadAvailableGpkgs() {
     availableComputeInputs = await (await fetch('/api/compute/available-gpkgs')).json();
 }
 
+// Feste Reihenfolge statt Dropdown -- die drei Pipelines bauen ohnehin aufeinander auf
+// (ETL-Ausgabe ist Compute-Eingabe, Compute-Ausgabe ist Push-to-DB-Eingabe), eine freie
+// Auswahl würde nur suggerieren, es gäbe eine sinnvolle andere Reihenfolge.
+const PIPELINE_ORDER = ['etl', 'compute', 'push_to_db'];
+const runState = {};
+
+const INFO_TEXTS = {
+    etl: 'Fünf Schritte in 1_ETL/: räumlicher Abgleich mit LOD2-Höhendaten, Filter auf Wohngebäude, Höhe/Fläche/Geschosse, Baujahr (Flächendenkmal > Zensus-Gitter), Gebäudetyp. Eingabe: das in Schritt 1 geladene Gemeinde-GPKG.',
+    compute: 'Berechnet die Energiebilanz (Heizwärme-/Endenergiebedarf, CO₂) je Gebäude anhand von Referenz-Gebäudetypologien. Eingabe: Ausgabe der ETL-Pipeline aus computing_inputs/ -- ohne Auswahl wird automatisch die zuletzt geänderte Datei verwendet.',
+    push_to_db: 'Importiert alle fertigen GeoPackages aus computing_outputs/ nach PostGIS, je eine Tabelle pro Datei -- erst danach erscheinen neue Daten auf der Karte.',
+};
+
+function renderPipelineBlocks() {
+    const container = document.getElementById('pipeline-runs');
+    container.innerHTML = PIPELINE_ORDER.filter(k => PIPELINES[k]).map((key, i) => {
+        const cfg = PIPELINES[key];
+        return `
+        <div class="pipeline-block">
+            <h3>${i + 1}. ${cfg.label}
+                <span class="info-icon">i<span class="info-popover">${INFO_TEXTS[key] || ''}</span></span>
+            </h3>
+            <div class="row">
+                <div id="param-fields-${key}" class="row"></div>
+                <button id="start-btn-${key}" onclick="startRun('${key}')">▶ Starten</button>
+                <button id="cancel-btn-${key}" class="secondary danger" style="display:none" onclick="cancelCurrentRun('${key}')">■ Abbrechen</button>
+            </div>
+            <div id="start-error-${key}" class="hint" style="color:var(--red)"></div>
+            <div class="graph-scroll" style="margin-top:10px"><div class="graph" id="graph-${key}"></div></div>
+            <div id="log-${key}" class="log-box" style="margin-top:10px"></div>
+        </div>`;
+    }).join('');
+    PIPELINE_ORDER.forEach(key => {
+        if (!PIPELINES[key]) return;
+        runState[key] = runState[key] || { runId: null, es: null };
+        renderParamFields(`param-fields-${key}`, key);
+        renderGraph(key);
+    });
+}
+
 async function loadPipelines() {
     const res = await fetch('/api/pipelines');
     PIPELINES = await res.json();
-    const select = document.getElementById('pipeline-select');
     const schedSelect = document.getElementById('sched-pipeline-select');
-    select.innerHTML = '';
     schedSelect.innerHTML = '';
     for (const [key, cfg] of Object.entries(PIPELINES)) {
-        select.innerHTML += `<option value="${key}">${cfg.label}</option>`;
         schedSelect.innerHTML += `<option value="${key}">${cfg.label}</option>`;
     }
-    select.onchange = () => { renderParamFields('param-fields', select.value); renderGraph(select.value); };
     schedSelect.onchange = () => renderParamFields('sched-param-fields', schedSelect.value);
-    renderParamFields('param-fields', select.value);
     renderParamFields('sched-param-fields', schedSelect.value);
-    renderGraph(select.value);
+    renderPipelineBlocks();
 }
 
 function renderParamFields(containerId, pipelineKey) {
@@ -245,7 +285,8 @@ function collectParams(containerId, pipelineKey) {
 
 function renderGraph(pipelineKey, stepStates) {
     const cfg = PIPELINES[pipelineKey];
-    const graph = document.getElementById('graph');
+    const graph = document.getElementById(`graph-${pipelineKey}`);
+    if (!graph) return;
     if (!cfg) { graph.innerHTML = ''; return; }
     graph.innerHTML = cfg.steps.map((s, i) => {
         const state = (stepStates && stepStates[i]) || 'pending';
@@ -257,15 +298,17 @@ function renderGraph(pipelineKey, stepStates) {
     }).join('');
 }
 
-function setNodeState(stepIndex, state) {
-    const node = document.querySelector(`.node[data-step-index="${stepIndex}"]`);
+function setNodeState(pipelineKey, stepIndex, state) {
+    const graph = document.getElementById(`graph-${pipelineKey}`);
+    const node = graph && graph.querySelector(`.node[data-step-index="${stepIndex}"]`);
     if (!node) return;
     node.className = `node ${state}`;
     node.querySelector('.state').textContent = state;
 }
 
-function appendLog(stepIndex, pipelineKey, line) {
-    const log = document.getElementById('log');
+function appendLog(pipelineKey, stepIndex, line) {
+    const log = document.getElementById(`log-${pipelineKey}`);
+    if (!log) return;
     const cfg = PIPELINES[pipelineKey];
     const label = cfg ? cfg.steps[stepIndex].label : `Schritt ${stepIndex + 1}`;
     if (log.dataset.lastStep !== String(stepIndex)) {
@@ -278,10 +321,10 @@ function appendLog(stepIndex, pipelineKey, line) {
     log.scrollTop = log.scrollHeight;
 }
 
-async function startRun() {
-    document.getElementById('start-error').textContent = '';
-    const pipelineKey = document.getElementById('pipeline-select').value;
-    const params = collectParams('param-fields', pipelineKey);
+async function startRun(pipelineKey) {
+    const errorEl = document.getElementById(`start-error-${pipelineKey}`);
+    errorEl.textContent = '';
+    const params = collectParams(`param-fields-${pipelineKey}`, pipelineKey);
 
     const res = await fetch('/api/runs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -289,36 +332,39 @@ async function startRun() {
     });
     const data = await res.json();
     if (data.error) {
-        document.getElementById('start-error').textContent = data.error;
+        errorEl.textContent = data.error;
         return;
     }
-    document.getElementById('log').innerHTML = '';
-    document.getElementById('log').dataset.lastStep = '';
+    const log = document.getElementById(`log-${pipelineKey}`);
+    log.innerHTML = '';
+    log.dataset.lastStep = '';
     renderGraph(pipelineKey);
     watchRun(data.run_id, pipelineKey);
     loadRuns();
 }
 
-async function cancelCurrentRun() {
-    if (!currentRunId) return;
-    await fetch(`/api/runs/${currentRunId}/cancel`, { method: 'POST' });
+async function cancelCurrentRun(pipelineKey) {
+    const runId = runState[pipelineKey] && runState[pipelineKey].runId;
+    if (!runId) return;
+    await fetch(`/api/runs/${runId}/cancel`, { method: 'POST' });
 }
 
 function watchRun(runId, pipelineKey) {
-    if (currentEventSource) currentEventSource.close();
-    currentRunId = runId;
-    document.getElementById('start-btn').disabled = true;
-    document.getElementById('cancel-btn').style.display = 'inline-block';
+    const state = runState[pipelineKey] || (runState[pipelineKey] = { runId: null, es: null });
+    if (state.es) state.es.close();
+    state.runId = runId;
+    document.getElementById(`start-btn-${pipelineKey}`).disabled = true;
+    document.getElementById(`cancel-btn-${pipelineKey}`).style.display = 'inline-block';
 
     const es = new EventSource(`/api/runs/${runId}/stream`);
-    currentEventSource = es;
+    state.es = es;
 
     es.addEventListener('snapshot', (ev) => {
         const run = JSON.parse(ev.data);
         const states = {};
         run.steps.forEach((s, i) => { states[i] = s.status; });
-        renderGraph(run.pipeline, states);
-        const log = document.getElementById('log');
+        renderGraph(pipelineKey, states);
+        const log = document.getElementById(`log-${pipelineKey}`);
         log.innerHTML = '';
         run.steps.forEach((s, i) => {
             if (s.log) {
@@ -331,34 +377,36 @@ function watchRun(runId, pipelineKey) {
 
     es.addEventListener('step_status', (ev) => {
         const d = JSON.parse(ev.data);
-        setNodeState(d.step_index, d.status);
+        setNodeState(pipelineKey, d.step_index, d.status);
     });
 
     es.addEventListener('step_log', (ev) => {
         const d = JSON.parse(ev.data);
-        appendLog(d.step_index, pipelineKey, d.line.replace(/\n$/, ''));
+        appendLog(pipelineKey, d.step_index, d.line.replace(/\n$/, ''));
     });
 
     es.addEventListener('run_status', (ev) => {
         const d = JSON.parse(ev.data);
-        if (d.status !== 'running') finishRun();
+        if (d.status !== 'running') finishRun(pipelineKey);
     });
 
-    es.addEventListener('done', () => finishRun());
-    es.addEventListener('error', () => finishRun());
+    es.addEventListener('done', () => finishRun(pipelineKey));
+    es.addEventListener('error', () => finishRun(pipelineKey));
 }
 
-function finishRun() {
-    if (currentEventSource) { currentEventSource.close(); currentEventSource = null; }
-    document.getElementById('start-btn').disabled = false;
-    document.getElementById('cancel-btn').style.display = 'none';
+function finishRun(pipelineKey) {
+    const state = runState[pipelineKey];
+    if (state && state.es) { state.es.close(); state.es = null; }
+    document.getElementById(`start-btn-${pipelineKey}`).disabled = false;
+    document.getElementById(`cancel-btn-${pipelineKey}`).style.display = 'none';
     loadRuns();
     refreshDropdowns();
 }
 
 function refreshDropdowns() {
-    const key = document.getElementById('pipeline-select').value;
-    loadAvailableGpkgs().then(() => renderParamFields('param-fields', key));
+    loadAvailableGpkgs().then(() => {
+        PIPELINE_ORDER.forEach(key => { if (PIPELINES[key]) renderParamFields(`param-fields-${key}`, key); });
+    });
 }
 
 function escapeHtml(s) {
@@ -381,9 +429,9 @@ async function loadRuns() {
 
 function reopenRun(runId) {
     fetch(`/api/runs/${runId}`).then(r => r.json()).then(run => {
-        document.getElementById('pipeline-select').value = run.pipeline;
-        renderParamFields('param-fields', run.pipeline);
         watchRun(runId, run.pipeline);
+        const block = document.getElementById(`graph-${run.pipeline}`);
+        if (block) block.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
 }
 
@@ -446,10 +494,11 @@ async function loadUploadSpec() {
     const grid = document.getElementById('upload-grid');
     grid.innerHTML = spec.map(s => `
         <div class="dropzone" id="dz-${s.key}" data-kind="${s.key}">
-            <div class="title">${s.label}</div>
-            <div class="hint-text">${s.hint}</div>
+            <div class="title">${s.label}
+                <span class="info-icon">i<span class="info-popover">${s.hint}</span></span>
+            </div>
             ${s.needs_gemeinde ? `<input type="text" id="dz-${s.key}-gemeinde" placeholder="Gemeinde (z.B. Borsdorf)">` : ''}
-            <div class="hint-text">Dateien hier ablegen oder klicken (${s.accept.join(', ')}${s.multiple ? ', mehrere möglich' : ''})</div>
+            <div class="hint-text">Hier ablegen oder klicken (${s.accept.join(', ')}${s.multiple ? ', mehrere möglich' : ''})</div>
             <input type="file" id="dz-${s.key}-input" style="display:none" ${s.multiple ? 'multiple' : ''} accept="${s.accept.join(',')}">
             <div class="status" id="dz-${s.key}-status"></div>
         </div>`).join('');
@@ -457,7 +506,7 @@ async function loadUploadSpec() {
     spec.forEach(s => {
         const zone = document.getElementById(`dz-${s.key}`);
         const input = document.getElementById(`dz-${s.key}-input`);
-        zone.addEventListener('click', (e) => { if (e.target.tagName !== 'INPUT') input.click(); });
+        zone.addEventListener('click', (e) => { if (e.target.tagName !== 'INPUT' && !e.target.closest('.info-icon')) input.click(); });
         input.addEventListener('change', () => handleUpload(s.key, input.files));
         zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('dragover'); });
         zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
@@ -529,7 +578,7 @@ async function handleUpload(kind, fileList) {
     if (gemeindeEl) form.append('gemeinde', gemeindeEl.value);
 
     if (kind === 'lod2') {
-        statusEl.textContent = 'Lade hoch, verarbeite danach alle Gemeinden neu (preprocessing_lod2_sachsen.py) …';
+        statusEl.textContent = 'Lade hoch, sortiere danach räumlich ein und verarbeite alle Gemeinden neu …';
     }
 
     try {
@@ -541,7 +590,10 @@ async function handleUpload(kind, fileList) {
             return;
         }
         let msg = `✓ ${data.saved.length} Datei(en) in ${data.target_dir}/ abgelegt`;
-        if (data.lod2_preprocessing) {
+        if (data.lod2_sortierung && !data.lod2_sortierung.ok) {
+            msg += ' — ⚠ räumliche Zuordnung fehlgeschlagen: ' + data.lod2_sortierung.log.slice(-200);
+            statusEl.className = 'status err';
+        } else if (data.lod2_preprocessing) {
             msg += data.lod2_preprocessing.ok
                 ? ' — lod2_traufhoehe.gpkg neu erzeugt'
                 : ' — ⚠ preprocessing_lod2_sachsen.py fehlgeschlagen: ' + data.lod2_preprocessing.log.slice(-200);
@@ -556,6 +608,15 @@ async function handleUpload(kind, fileList) {
         statusEl.className = 'status err';
     }
 }
+
+// Ein Klick/Tap auf ein Info-Icon öffnet dessen Popover, alle anderen schließen dabei --
+// Klick irgendwo sonst auf der Seite schließt alles. Funktioniert so auch auf Touch-Geräten
+// (reines :hover wäre dort nicht nutzbar).
+document.addEventListener('click', (e) => {
+    const icon = e.target.closest('.info-icon');
+    document.querySelectorAll('.info-icon.open').forEach(el => { if (el !== icon) el.classList.remove('open'); });
+    if (icon) icon.classList.toggle('open');
+});
 
 (async function init() {
     // Karte läuft als eigener Service/Port (docker-compose: Service 'web', Standard-Host-Port
