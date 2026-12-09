@@ -27,6 +27,7 @@ ETL_STEPS: list[tuple[str, str]] = [
 
 COMPUTE_STEPS: list[tuple[str, str]] = [
     ("compute_main.py", "Energiebilanz"),
+    ("compute_endenergie.py", "Endenergie/CO₂"),
 ]
 
 PUSH_STEPS: list[tuple[str, str]] = [
@@ -61,6 +62,15 @@ def _push_build_args(params: dict, step_index: int, from_step: int) -> list[str]
 
 
 def _compute_build_args(params: dict, step_index: int, from_step: int) -> list[str]:
+    """Nur Schritt 1 (compute_main.py) bekommt die explizite Eingabedatei-Auswahl --
+    Schritt 2 (compute_endenergie.py) läuft ohne --input und löst dadurch automatisch
+    die *_mit_energiebilanz.gpkg auf, die Schritt 1 gerade erst geschrieben hat (gleicher
+    'zuletzt geändert'-Mechanismus wie compute_main.py selbst); ein von hier
+    durchgereichter --input-Wert würde den ETL-Eingabedateinamen (ohne
+    '_mit_energiebilanz'-Suffix) an compute_endenergie.py weitergeben, der dort nicht
+    existiert."""
+    if step_index != 0:
+        return []
     input_gpkg = params.get("input_gpkg", "")
     return ["--input", input_gpkg] if input_gpkg else []
 
