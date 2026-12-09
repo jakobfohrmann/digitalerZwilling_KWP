@@ -1,4 +1,4 @@
-# Digitaler Zwilling – Wärmebedarfsmodellierung
+# Energiezwilling für sächsische Kommunen
 
 Dieses Tool berechnet den Heizwärmebedarf von Wohngebäuden auf Basis von Geodaten und stellt die Ergebnisse interaktiv im Browser dar. Klimaszenarien und Sanierungsannahmen können direkt in der Oberfläche simuliert werden.
 
