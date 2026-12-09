@@ -41,3 +41,6 @@ env/
 !1_ETL/output/output_step5/.gitkeep
 1_ETL/output/output_step6/*
 !1_ETL/output/output_step6/.gitkeep
+1_ETL/output/output_step7/*
+!1_ETL/output/output_step7/.gitkeep
+1_ETL/input/overrides/*.csv

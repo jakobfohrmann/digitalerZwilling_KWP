@@ -1,4 +1,4 @@
-"""ETL-Pipeline: führt alle 6 Schritte der Reihe nach aus.
+"""ETL-Pipeline: führt alle 7 Schritte der Reihe nach aus.
 
 --lod1 ist optional: ohne Angabe läuft Schritt 1 nur mit LOD2 (sofern
 input/lod2/lod2_traufhoehe.gpkg vorhanden ist -- wird von
@@ -25,18 +25,19 @@ STEPS = [
     "etl_schritt4_baujahr.py",
     "etl_schritt5_gebaeudetyp.py",
     "etl_schritt6_energietraeger.py",
+    "etl_schritt7_overrides.py",
 ]
 
 
 def run_step(script: str, step_num: int, extra_args: list[str] = []) -> None:
-    print(f"\n{'='*60}\nSchritt {step_num}/6: {script}\n{'='*60}")
+    print(f"\n{'='*60}\nSchritt {step_num}/7: {script}\n{'='*60}")
     result = subprocess.run([sys.executable, str(ETL_DIR / script), *extra_args], cwd=str(ETL_DIR))
     if result.returncode != 0:
         sys.exit(f"[FEHLER] Schritt {step_num} fehlgeschlagen (exit code {result.returncode})")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="ETL-Pipeline (6 Schritte).")
+    parser = argparse.ArgumentParser(description="ETL-Pipeline (7 Schritte).")
     parser.add_argument("--gpkg", required=True, help="Pfad zur GPKG-Datei (z.B. gebaeude_borsdorf.gpkg)")
     parser.add_argument(
         "--lod1", default=None,
@@ -57,7 +58,7 @@ if __name__ == "__main__":
             sys.exit(f"[FEHLER] Keine *.gml in {lod1_dir}")
 
     base = gpkg.stem  # z.B. "gebaeude_borsdorf"
-    outputs = [ETL_DIR / "output" / f"output_step{i}" / f"{base}_schritt{i}.gpkg" for i in range(1, 6)]
+    outputs = [ETL_DIR / "output" / f"output_step{i}" / f"{base}_schritt{i}.gpkg" for i in range(1, 7)]
 
     run_step(STEPS[0], 1, [*[str(g) for g in gmls], "--gpkg", str(gpkg)])
     for i, (script, prev_out) in enumerate(zip(STEPS[1:], outputs), start=2):

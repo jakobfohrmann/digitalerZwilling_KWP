@@ -23,6 +23,7 @@ ETL_STEPS: list[tuple[str, str]] = [
     ("etl_schritt4_baujahr.py", "4 · Baujahr"),
     ("etl_schritt5_gebaeudetyp.py", "5 · Gebäudetyp"),
     ("etl_schritt6_energietraeger.py", "6 · Energieträger"),
+    ("etl_schritt7_overrides.py", "7 · Overrides"),
 ]
 
 COMPUTE_STEPS: list[tuple[str, str]] = [
