@@ -15,6 +15,13 @@ Eingabe: Standard erste ``*_schritt4.gpkg`` unter ``output/output_step4/``
 Ausgabe: ``output/output_step5/<Basis>_schritt5.gpkg`` -- Schritt 6 (Energieträger)
 liest das direkt weiter und kopiert erst dort nach ``../2_COMPUTE/computing_inputs/``.
 
+Wendet VORAB (vor der Gebäudetyp-Klassifikation) etwaige Geschossanzahl-/
+Bezugsflaeche-Overrides an (siehe shared/overrides.py) -- diese beiden Attribute
+sind Eingaben für determine_gebaeudetyp(), eine Korrektur müsste also schon hier
+greifen, nicht erst in Schritt 7, sonst würde Gebäudetyp aus den unkorrigierten
+Werten berechnet. Baujahr/Gebäudetyp/Energieträger-Overrides bleiben bei Schritt 7
+(die fließen in keine Berechnung HIER ein).
+
 Beispiele:
   python etl_schritt5_gebaeudetyp.py
   python etl_schritt5_gebaeudetyp.py output/output_step4/gebaeude_leipzig_schritt4.gpkg
@@ -34,6 +41,9 @@ import pandas as pd
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
+
+sys.path.insert(0, PROJECT_ROOT)
+from shared.overrides import apply_overrides  # noqa: E402
 
 # Spalten aus etl_schritt3_hoehe_flaeche_geschosse.py
 COL_TRAUF = "trauf_hoehe_m"
@@ -244,6 +254,12 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+
+    if "AGS" in gdf.columns and not gdf.empty:
+        ags = str(gdf["AGS"].iloc[0])
+        gdf, n_applied = apply_overrides(gdf, ags, attrs=(COL_ANZAHL_GESCHOSSE, COL_BEZUGS))
+        if n_applied:
+            print(f"Overrides (Geschossanzahl/Bezugsfläche) vorab angewendet: {n_applied}", file=sys.stderr)
 
     gdf = create_gebaeudetyp(gdf)
 

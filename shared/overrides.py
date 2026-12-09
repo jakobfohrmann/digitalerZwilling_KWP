@@ -111,11 +111,21 @@ def _coerce(attribut: str, wert: str):
     return str(wert)
 
 
-def apply_overrides(gdf, ags: str, id_col: str = "OI") -> tuple[object, int]:
+def apply_overrides(
+    gdf, ags: str, id_col: str = "OI", attrs: Optional[tuple[str, ...]] = None
+) -> tuple[object, int]:
     """Wendet die neuesten Overrides einer Gemeinde auf gdf an (in-place je Zeile über
     .loc). Gibt (gdf, anzahl_angewendet) zurück -- Overrides für Gebäude, die in gdf
     nicht (mehr) vorkommen (z.B. abgerissen), oder für Attribute, die in diesem gdf
-    noch nicht existieren, werden übersprungen, nicht als Fehler behandelt."""
+    noch nicht existieren, werden übersprungen, nicht als Fehler behandelt.
+
+    attrs: optionaler Filter auf bestimmte Attribute -- z.B. nutzt
+    etl_schritt5_gebaeudetyp.py das, um Geschossanzahl/Bezugsflaeche-Overrides VOR der
+    Gebäudetyp-Klassifikation anzuwenden (die davon abhängt), statt erst in Schritt 7
+    (zu spät, Gebäudetyp wäre dann schon aus den unkorrigierten Werten berechnet).
+    Schritt 7 wendet am Ende trotzdem nochmal ALLE Attribute an (kein attrs-Filter) --
+    das ist idempotent/billig (derselbe Wert wird einfach erneut gesetzt) und fängt
+    ab, falls ein Zwischenschritt eine bereits korrigierte Spalte doch nochmal anfasst."""
     latest = load_latest_overrides(ags)
     if latest.empty or id_col not in gdf.columns:
         return gdf, 0
@@ -123,6 +133,8 @@ def apply_overrides(gdf, ags: str, id_col: str = "OI") -> tuple[object, int]:
     n_applied = 0
     for _, row in latest.iterrows():
         attribut = row["attribut"]
+        if attrs is not None and attribut not in attrs:
+            continue
         if attribut not in gdf.columns:
             continue
         wert = _coerce(attribut, row["neuer_wert"])
