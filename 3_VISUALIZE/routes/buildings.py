@@ -19,6 +19,7 @@ from services.color_service import (
 )
 from shared.helpers import baujahr_to_baualtersklasse
 from shared.overrides import EDITABLE_ATTRS, record_override
+from services.stundenlast_service import compute_building_stundenlast
 
 import services.data_service as ds
 
@@ -136,6 +137,9 @@ def get_building(building_id: str):
         ga_qh_sim = get_spez_waermebedarf_value(row, spez_scenario)
         g_qh_sim = get_preferred_sim_value(row, 'g_QH')
 
+        stundenlast_scenario = normalize_endenergie_scenario(request.args.get('stundenlast_szenario'))
+        stundenlast = compute_building_stundenlast(row, stundenlast_scenario, geom=row.get(gdf.geometry.name))
+
         geschossanzahl = None
         for col in ['anzahl_geschosse', 'anzahlDOberirdischenGeschosse', 'anzahl_oberirdische_geschosse']:
             if col in row and pd.notna(row.get(col)):
@@ -163,6 +167,7 @@ def get_building(building_id: str):
             'co2_kg_unsaniert': float(row['co2_kg_unsaniert']) if pd.notna(row.get('co2_kg_unsaniert')) else None,
             'co2_kg_saniert': float(row['co2_kg_saniert']) if pd.notna(row.get('co2_kg_saniert')) else None,
             'erzeuger_code': str(row['erzeuger_code']) if pd.notna(row.get('erzeuger_code')) and str(row.get('erzeuger_code')) else None,
+            'stundenlast': stundenlast,
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500

@@ -7,6 +7,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "2_COMPUTE" / "computing_functions"))
+sys.path.insert(0, str(_ROOT / "2_COMPUTE" / "heat_load_profile"))
 
 from flask import Flask
 

@@ -599,6 +599,12 @@
         let selectedDataFile = null;
         let activeSpezScenario = 'unsaniert';
         let activeEndenergieScenario = 'unsaniert';
+
+        // Stundenlast-Popup-Zustand: Winter/Sommer-Toggle rendert aus bereits geladenen
+        // Daten neu (kein erneuter Server-Request) -- siehe toggleStundenlastSeason().
+        let currentPopupInstance = null;
+        let currentBuildingData = null;
+        let currentStundenlastSeason = 'winter';
         let overrideOptions = { gebaeudetyp_options: [], energietraeger_options: [] };
 
         function loadOverrideOptions() {
@@ -637,7 +643,7 @@
         
         // Lade Gebäude-Details von API
         function loadBuildingDetails(buildingId, latlng) {
-            const params = new URLSearchParams({ spez_scenario: activeSpezScenario });
+            const params = new URLSearchParams({ spez_scenario: activeSpezScenario, stundenlast_szenario: activeEndenergieScenario });
             fetch(`/api/building/${buildingId}?${params.toString()}`)
                 .then(response => response.json())
                 .then(data => {
@@ -772,54 +778,117 @@
         }
 
         function showPopup(buildingData, latlng) {
-            let content = '<div class="popup-content"><h3>Gebäude</h3><table>';
-
-            if (buildingData) {
-                const id = buildingData.id;
-                const bezugsflaecheRaw = (buildingData.bezugsflaeche !== null && buildingData.bezugsflaeche !== undefined)
-                    ? Math.round(buildingData.bezugsflaeche) : null;
-                content += editableRow(id, 'baujahr', 'Baujahr', buildingData.baujahr, 'number');
-                content += editableRow(id, 'gebaeudetyp', 'Gebäudetyp', buildingData.gebaeudetyp, 'select', overrideOptions.gebaeudetyp_options);
-                content += editableRow(id, 'bezugsflaeche', 'Bezugsfläche (m²)', bezugsflaecheRaw, 'number');
-                content += editableRow(id, 'anzahl_geschosse', 'Geschossanzahl', buildingData.geschossanzahl, 'number');
-                content += editableRow(id, 'energietraeger', 'Energieträger', buildingData.energietraeger, 'select', overrideOptions.energietraeger_options);
-
-                if (buildingData.spez_waermebedarf_unsaniert !== null && buildingData.spez_waermebedarf_unsaniert !== undefined) {
-                    content += `<tr style="background: #f8f9fa;"><td><strong>Spez. Wärmebedarf (unsaniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_unsaniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
-                }
-                if (buildingData.spez_waermebedarf_saniert !== null && buildingData.spez_waermebedarf_saniert !== undefined) {
-                    content += `<tr style="background: #ecf0f1;"><td><strong>Spez. Wärmebedarf (saniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_saniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
-                }
-                if (buildingData.baualtersklasse) {
-                    content += `<tr><td><strong>Baualtersklasse:</strong></td><td>${buildingData.baualtersklasse}</td></tr>`;
-                }
-                if (buildingData.endenergie_kwh_unsaniert !== null && buildingData.endenergie_kwh_unsaniert !== undefined) {
-                    content += `<tr><td><strong>Endenergie (unsaniert):</strong></td><td>${buildingData.endenergie_kwh_unsaniert.toFixed(0)} kWh/a</td></tr>`;
-                }
-                if (buildingData.endenergie_kwh_saniert !== null && buildingData.endenergie_kwh_saniert !== undefined) {
-                    content += `<tr><td><strong>Endenergie (saniert):</strong></td><td>${buildingData.endenergie_kwh_saniert.toFixed(0)} kWh/a</td></tr>`;
-                }
-                if (buildingData.co2_kg_unsaniert !== null && buildingData.co2_kg_unsaniert !== undefined) {
-                    content += `<tr><td><strong>CO₂ (unsaniert):</strong></td><td>${buildingData.co2_kg_unsaniert.toFixed(0)} kg/a</td></tr>`;
-                }
-                if (buildingData.co2_kg_saniert !== null && buildingData.co2_kg_saniert !== undefined) {
-                    content += `<tr><td><strong>CO₂ (saniert):</strong></td><td>${buildingData.co2_kg_saniert.toFixed(0)} kg/a</td></tr>`;
-                }
-                if (buildingData.erzeuger_code) {
-                    content += `<tr><td><strong>Erzeuger-Code:</strong></td><td>${buildingData.erzeuger_code}</td></tr>`;
-                }
-                content += `<tr><td colspan="2" class="ov-hint">Wert ändern + ✓ -- fließt beim nächsten Gemeinde-Lauf dauerhaft ein.</td></tr>`;
-            } else {
-                content += '<tr><td colspan="2">Keine Details verfügbar</td></tr>';
-            }
-
-            content += '</table></div>';
-
             map._lastClickLatLng = latlng;
-            L.popup({ maxWidth: 320 })
+            currentBuildingData = buildingData;
+            currentStundenlastSeason = 'winter';
+            currentPopupInstance = L.popup({ maxWidth: 360 })
                 .setLatLng(latlng)
-                .setContent(content)
+                .setContent(buildPopupContent(buildingData))
                 .openOn(map);
+        }
+
+        // Stundenlast: physikalisch plausible Verteilung des bekannten Jahres-
+        // Endenergiebedarfs auf 8760 Stundenwerte (Heizgradstunden-Modell, vendored von
+        // EnergyMap Berlin/UdK Berlin, siehe 2_COMPUTE/heat_load_profile/). Kälteste/
+        // wärmste Woche des Referenzjahres, Heizung + Warmwasser gestapelt.
+        function buildStundenlastSection(stundenlast) {
+            const season = stundenlast[currentStundenlastSeason];
+            const chart = buildStundenlastSVG(season.heizung, season.warmwasser, stundenlast.peak_kw);
+            const seasonLabel = currentStundenlastSeason === 'winter' ? 'Kälteste Woche' : 'Wärmste Woche';
+            return `
+                <div style="margin-top:4px;padding-top:8px;border-top:1px solid #ecf0f1">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                        <strong style="font-size:12px">Stundenlast -- ${seasonLabel} (${season.start})</strong>
+                        <button type="button" class="ov-save-btn" style="opacity:0.8"
+                            onclick="toggleStundenlastSeason()">⇄ ${currentStundenlastSeason === 'winter' ? 'Sommer' : 'Winter'}</button>
+                    </div>
+                    ${chart}
+                    <div style="font-size:11px;color:#6b7684;margin-top:2px">
+                        Spitzenlast ${stundenlast.peak_kw} kW · thermische Masse: ${stundenlast.thermal_capacity}
+                    </div>
+                </div>
+            `;
+        }
+
+        function buildStundenlastSVG(heizung, warmwasser, peakKw) {
+            const w = 320, h = 80;
+            const n = heizung.length;
+            const scaleY = (v) => h - (peakKw > 0 ? (v / peakKw) * h : 0);
+            const scaleX = (i) => (i / (n - 1)) * w;
+
+            const heizungTop = heizung.map((v, i) => `${scaleX(i)},${scaleY(v)}`).join(' ');
+            const totalTop = heizung.map((v, i) => `${scaleX(i)},${scaleY(v + warmwasser[i])}`).join(' ');
+            const heizungArea = `0,${h} ${heizungTop} ${w},${h}`;
+            const totalArea = `0,${h} ${totalTop} ${w},${h}`;
+
+            return `
+                <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;background:#fafbfc;border-radius:4px">
+                    <polygon points="${totalArea}" fill="#f5b041" opacity="0.85"></polygon>
+                    <polygon points="${heizungArea}" fill="#2f5f82"></polygon>
+                </svg>
+                <div style="font-size:10px;color:#6b7684">
+                    <span style="color:#2f5f82">■</span> Heizung &nbsp;
+                    <span style="color:#f5b041">■</span> Warmwasser
+                </div>
+            `;
+        }
+
+        function toggleStundenlastSeason() {
+            if (!currentPopupInstance || !currentBuildingData || !currentBuildingData.stundenlast) return;
+            currentStundenlastSeason = currentStundenlastSeason === 'winter' ? 'summer' : 'winter';
+            // setContent() ist Leaflets eigene, oeffentliche API zum Aktualisieren einer
+            // bereits offenen Popup -- anders als direktes innerHTML-Mutieren eines
+            // Sub-Elements (siehe fruehere Instabilitaet bei den Override-Feldern) hält
+            // Leaflet hier Position/Groesse selbst konsistent.
+            currentPopupInstance.setContent(buildPopupContent(currentBuildingData));
+        }
+
+        function buildPopupContent(buildingData) {
+            // Baut denselben Inhalt wie showPopup(), aber als reine String-Funktion ohne
+            // Popup-Erzeugung -- fuer den Season-Toggle, der nur setContent() aufruft.
+            let content = '<div class="popup-content"><h3>Gebäude</h3><table>';
+            if (!buildingData) {
+                content += '<tr><td colspan="2">Keine Details verfügbar</td></tr></table></div>';
+                return content;
+            }
+            const id = buildingData.id;
+            const bezugsflaecheRaw = (buildingData.bezugsflaeche !== null && buildingData.bezugsflaeche !== undefined)
+                ? Math.round(buildingData.bezugsflaeche) : null;
+            content += editableRow(id, 'baujahr', 'Baujahr', buildingData.baujahr, 'number');
+            content += editableRow(id, 'gebaeudetyp', 'Gebäudetyp', buildingData.gebaeudetyp, 'select', overrideOptions.gebaeudetyp_options);
+            content += editableRow(id, 'bezugsflaeche', 'Bezugsfläche (m²)', bezugsflaecheRaw, 'number');
+            content += editableRow(id, 'anzahl_geschosse', 'Geschossanzahl', buildingData.geschossanzahl, 'number');
+            content += editableRow(id, 'energietraeger', 'Energieträger', buildingData.energietraeger, 'select', overrideOptions.energietraeger_options);
+            if (buildingData.spez_waermebedarf_unsaniert !== null && buildingData.spez_waermebedarf_unsaniert !== undefined) {
+                content += `<tr style="background: #f8f9fa;"><td><strong>Spez. Wärmebedarf (unsaniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_unsaniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
+            }
+            if (buildingData.spez_waermebedarf_saniert !== null && buildingData.spez_waermebedarf_saniert !== undefined) {
+                content += `<tr style="background: #ecf0f1;"><td><strong>Spez. Wärmebedarf (saniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_saniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
+            }
+            if (buildingData.baualtersklasse) {
+                content += `<tr><td><strong>Baualtersklasse:</strong></td><td>${buildingData.baualtersklasse}</td></tr>`;
+            }
+            if (buildingData.endenergie_kwh_unsaniert !== null && buildingData.endenergie_kwh_unsaniert !== undefined) {
+                content += `<tr><td><strong>Endenergie (unsaniert):</strong></td><td>${buildingData.endenergie_kwh_unsaniert.toFixed(0)} kWh/a</td></tr>`;
+            }
+            if (buildingData.endenergie_kwh_saniert !== null && buildingData.endenergie_kwh_saniert !== undefined) {
+                content += `<tr><td><strong>Endenergie (saniert):</strong></td><td>${buildingData.endenergie_kwh_saniert.toFixed(0)} kWh/a</td></tr>`;
+            }
+            if (buildingData.co2_kg_unsaniert !== null && buildingData.co2_kg_unsaniert !== undefined) {
+                content += `<tr><td><strong>CO₂ (unsaniert):</strong></td><td>${buildingData.co2_kg_unsaniert.toFixed(0)} kg/a</td></tr>`;
+            }
+            if (buildingData.co2_kg_saniert !== null && buildingData.co2_kg_saniert !== undefined) {
+                content += `<tr><td><strong>CO₂ (saniert):</strong></td><td>${buildingData.co2_kg_saniert.toFixed(0)} kg/a</td></tr>`;
+            }
+            if (buildingData.erzeuger_code) {
+                content += `<tr><td><strong>Erzeuger-Code:</strong></td><td>${buildingData.erzeuger_code}</td></tr>`;
+            }
+            content += `<tr><td colspan="2" class="ov-hint">Wert ändern + ✓ -- fließt beim nächsten Gemeinde-Lauf dauerhaft ein.</td></tr>`;
+            if (buildingData.stundenlast) {
+                content += `<tr><td colspan="2">${buildStundenlastSection(buildingData.stundenlast)}</td></tr>`;
+            }
+            content += '</table></div>';
+            return content;
         }
         
         // Lade Layer von API
