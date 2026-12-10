@@ -391,9 +391,9 @@
 <body>
     <!-- Sidebar -->
     <div id="sidebar">
-        <h1>Web-basierter Prototyp: Approximation des Heizwärmebedarfes</h1>
+        <h1>Energiezwilling für sächsische Kommunen</h1>
         <p style="font-size: 12px; color: #5a8fb8; margin-bottom: 20px;">
-            entwickelt von Jakob Fohrmann
+            <a href="#" id="dashboard-link" target="_blank" data-dashboard-url="{{ dashboard_url }}" style="color: #5a8fb8;">← zurück zum Dashboard</a>
         </p>
         
         <h2>Layer-Auswahl</h2>
@@ -414,6 +414,14 @@
                 <input type="radio" name="layer" value="baualtersklasse" style="margin-right: 8px;">
                 <span>Baualtersklasse</span>
             </label>
+            <label>
+                <input type="radio" name="layer" value="endenergie" style="margin-right: 8px;">
+                <span>Endenergie [kWh/a]</span>
+            </label>
+            <label>
+                <input type="radio" name="layer" value="co2" style="margin-right: 8px;">
+                <span>CO₂-Emission [kg/a]</span>
+            </label>
         </div>
 
         <div id="spez-scenario-selection" class="sanierung-group" style="display: none; margin-top: -8px;">
@@ -425,6 +433,14 @@
                 <option value="sim_klima">Simulation Klima (ga_qH_sim_klima)</option>
             </select>
             <div id="spez-scenario-hint" style="font-size: 11px; color: #7f8c8d; margin-top: 6px;"></div>
+        </div>
+
+        <div id="endenergie-scenario-selection" class="sanierung-group" style="display: none; margin-top: -8px;">
+            <label class="sanierung-label" for="endenergie-scenario-select">Szenario (Endenergie/CO₂)</label>
+            <select id="endenergie-scenario-select" class="sanierung-select">
+                <option value="unsaniert">Unsaniert</option>
+                <option value="saniert">Saniert</option>
+            </select>
         </div>
         
         <h2>Statistik</h2>
@@ -444,6 +460,14 @@
             <div class="stat-box">
                 <div class="stat-label">Ø spez. Bedarf</div>
                 <div class="stat-value large" id="stat-spez-waermebedarf">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Endenergie (Σ)</div>
+                <div class="stat-value large" id="stat-endenergie">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">CO₂ (Σ)</div>
+                <div class="stat-value large" id="stat-co2">-</div>
             </div>
         </div>
 
@@ -574,6 +598,7 @@
         let currentLayer = null;
         let selectedDataFile = null;
         let activeSpezScenario = 'unsaniert';
+        let activeEndenergieScenario = 'unsaniert';
         let overrideOptions = { gebaeudetyp_options: [], energietraeger_options: [] };
 
         function loadOverrideOptions() {
@@ -632,6 +657,11 @@
         function updateSpezScenarioVisibility() {
             const wrapper = document.getElementById('spez-scenario-selection');
             wrapper.style.display = activeLayerType === 'spez_waermebedarf' ? 'block' : 'none';
+        }
+
+        function updateEndenergieScenarioVisibility() {
+            const wrapper = document.getElementById('endenergie-scenario-selection');
+            wrapper.style.display = (activeLayerType === 'endenergie' || activeLayerType === 'co2') ? 'block' : 'none';
         }
 
         function refreshSpezScenarioOptions() {
@@ -763,6 +793,21 @@
                 if (buildingData.baualtersklasse) {
                     content += `<tr><td><strong>Baualtersklasse:</strong></td><td>${buildingData.baualtersklasse}</td></tr>`;
                 }
+                if (buildingData.endenergie_kwh_unsaniert !== null && buildingData.endenergie_kwh_unsaniert !== undefined) {
+                    content += `<tr><td><strong>Endenergie (unsaniert):</strong></td><td>${buildingData.endenergie_kwh_unsaniert.toFixed(0)} kWh/a</td></tr>`;
+                }
+                if (buildingData.endenergie_kwh_saniert !== null && buildingData.endenergie_kwh_saniert !== undefined) {
+                    content += `<tr><td><strong>Endenergie (saniert):</strong></td><td>${buildingData.endenergie_kwh_saniert.toFixed(0)} kWh/a</td></tr>`;
+                }
+                if (buildingData.co2_kg_unsaniert !== null && buildingData.co2_kg_unsaniert !== undefined) {
+                    content += `<tr><td><strong>CO₂ (unsaniert):</strong></td><td>${buildingData.co2_kg_unsaniert.toFixed(0)} kg/a</td></tr>`;
+                }
+                if (buildingData.co2_kg_saniert !== null && buildingData.co2_kg_saniert !== undefined) {
+                    content += `<tr><td><strong>CO₂ (saniert):</strong></td><td>${buildingData.co2_kg_saniert.toFixed(0)} kg/a</td></tr>`;
+                }
+                if (buildingData.erzeuger_code) {
+                    content += `<tr><td><strong>Erzeuger-Code:</strong></td><td>${buildingData.erzeuger_code}</td></tr>`;
+                }
                 content += `<tr><td colspan="2" class="ov-hint">Wert ändern + ✓ -- fließt beim nächsten Gemeinde-Lauf dauerhaft ein.</td></tr>`;
             } else {
                 content += '<tr><td colspan="2">Keine Details verfügbar</td></tr>';
@@ -785,6 +830,9 @@
             let apiUrl = `/api/layer/${layerType}`;
             if (layerType === 'spez_waermebedarf') {
                 const params = new URLSearchParams({ spez_scenario: activeSpezScenario });
+                apiUrl = `${apiUrl}?${params.toString()}`;
+            } else if (layerType === 'endenergie' || layerType === 'co2') {
+                const params = new URLSearchParams({ endenergie_scenario: activeEndenergieScenario });
                 apiUrl = `${apiUrl}?${params.toString()}`;
             }
 
@@ -1054,24 +1102,66 @@
                         legendContainer.innerHTML = legendHTML;
                     });
                 return; // Wird asynchron aktualisiert
+            } else if (layerType === 'endenergie') {
+                legendHTML = '<h4 style="margin: 0 0 10px 0; color: #2c3e50;">Endenergie [kWh/a]</h4>';
+                legendHTML += '<p style="font-size: 11px; color: #7f8c8d; margin-bottom: 10px;">Jährlicher Endenergiebedarf (Heizung + Warmwasser) nach DIN V 4701-10, inkl. Anlagenverlusten.</p>';
+                const classes = [
+                    { label: '< 50.000 kWh/a', desc: 'Sehr niedrig' },
+                    { label: '50.000 - 80.000 kWh/a', desc: 'Niedrig' },
+                    { label: '80.000 - 120.000 kWh/a', desc: 'Mittel' },
+                    { label: '120.000 - 150.000 kWh/a', desc: 'Mittel-Hoch' },
+                    { label: '150.000 - 200.000 kWh/a', desc: 'Hoch' },
+                    { label: '> 200.000 kWh/a', desc: 'Sehr hoch' },
+                ];
+                const colors = ['#2ecc71', '#52be80', '#f1c40f', '#f39c12', '#e67e22', '#e74c3c'];
+                classes.forEach((cls, i) => {
+                    legendHTML += `<div class="legend-item"><span class="legend-color" style="background: ${colors[i]};"></span><span style="color: #2c3e50;">${cls.label}</span><br><span style="font-size: 10px; color: #7f8c8d; margin-left: 28px;">${cls.desc}</span></div>`;
+                });
+                legendContainer.innerHTML = legendHTML;
+            } else if (layerType === 'co2') {
+                legendHTML = '<h4 style="margin: 0 0 10px 0; color: #2c3e50;">CO₂-Emission [kg/a]</h4>';
+                legendHTML += '<p style="font-size: 11px; color: #7f8c8d; margin-bottom: 10px;">Jährliche CO₂-Emission aus dem gewählten Energieträger (GEG Anlage 9).</p>';
+                const co2Classes = [
+                    { label: '< 1.000 kg/a', color: '#1a9850' },
+                    { label: '1.000 - 3.000 kg/a', color: '#a6d96a' },
+                    { label: '3.000 - 6.000 kg/a', color: '#fdae61' },
+                    { label: '6.000 - 10.000 kg/a', color: '#f46d43' },
+                    { label: '10.000 - 15.000 kg/a', color: '#d73027' },
+                    { label: '> 15.000 kg/a', color: '#a50026' },
+                ];
+                co2Classes.forEach(cls => {
+                    legendHTML += `<div class="legend-item"><span class="legend-color" style="background: ${cls.color};"></span><span style="color: #2c3e50;">${cls.label}</span></div>`;
+                });
+                legendContainer.innerHTML = legendHTML;
             }
-            
+
             legendContainer.innerHTML = legendHTML;
         }
         
         // Layer-Auswahl über Radio-Buttons in der Sidebar
         let activeLayerType = 'spez_waermebedarf'; // Standard-Layer
         updateSpezScenarioVisibility();
-        
+        updateEndenergieScenarioVisibility();
+
         // Event-Handler für Radio-Button-Auswahl
         document.querySelectorAll('#layer-selection input[type="radio"]').forEach(radio => {
             radio.addEventListener('change', function() {
                 if (this.checked) {
                     activeLayerType = this.value;
                     updateSpezScenarioVisibility();
+                    updateEndenergieScenarioVisibility();
                     loadLayer(activeLayerType);
+                    loadStats();
                 }
             });
+        });
+
+        document.getElementById('endenergie-scenario-select').addEventListener('change', function() {
+            activeEndenergieScenario = this.value;
+            if (activeLayerType === 'endenergie' || activeLayerType === 'co2') {
+                loadLayer(activeLayerType);
+            }
+            loadStats();
         });
         
         // Lade automatisch den spez. Wärmebedarf-Layer beim Start
@@ -1093,17 +1183,21 @@
         
         // Lade Statistiken
         function loadStats() {
-            const params = new URLSearchParams({ spez_scenario: activeSpezScenario });
+            const params = new URLSearchParams({ spez_scenario: activeSpezScenario, endenergie_scenario: activeEndenergieScenario });
             fetch(`/api/stats?${params.toString()}`)
                 .then(response => response.json())
                 .then(stats => {
                     document.getElementById('stat-buildings').textContent = stats.total_buildings || '-';
-                    document.getElementById('stat-area').textContent = 
+                    document.getElementById('stat-area').textContent =
                         stats.total_area ? (stats.total_area / 1000).toFixed(1) + ' Tm²' : '-';
-                    document.getElementById('stat-waermebedarf').textContent = 
+                    document.getElementById('stat-waermebedarf').textContent =
                         stats.waermebedarf_total ? (stats.waermebedarf_total / 1000).toFixed(0) + ' MWh/a' : '-';
-                    document.getElementById('stat-spez-waermebedarf').textContent = 
+                    document.getElementById('stat-spez-waermebedarf').textContent =
                         stats.spez_waermebedarf_mean ? stats.spez_waermebedarf_mean.toFixed(1) + ' kWh/m²a' : '-';
+                    document.getElementById('stat-endenergie').textContent =
+                        stats.endenergie_total ? (stats.endenergie_total / 1000).toFixed(0) + ' MWh/a' : '-';
+                    document.getElementById('stat-co2').textContent =
+                        stats.co2_total ? (stats.co2_total / 1000).toFixed(1) + ' t/a' : '-';
                 })
                 .catch(error => console.error('Fehler beim Laden der Statistiken:', error));
         }
@@ -1500,6 +1594,15 @@
         });
         loadKlimaOptions();
         loadOverrideOptions();
+
+        // Spiegelbildlich zum "Karte öffnen"-Link im Dashboard (pipeline_dashboard/
+        // templates/dashboard.html): DASHBOARD_URL als Server-Override (siehe
+        // buildings.py /), sonst Rateversuch "gleicher Host, Port 5050".
+        (function () {
+            const link = document.getElementById('dashboard-link');
+            const override = link.dataset.dashboardUrl;
+            link.href = override || `${location.protocol}//${location.hostname}:5050/`;
+        })();
     </script>
 </body>
 </html>
