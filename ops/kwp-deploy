@@ -1,0 +1,69 @@
+#!/bin/sh
+# Rollt eine Umgebung auf ein bestimmtes Image vor. Läuft auf Tarulo als
+# forced command in ~jaki/.ssh/authorized_keys, je Umgebung ein eigener Key:
+#
+#   restrict,command="/home/jaki/bin/kwp-deploy staging"    ssh-ed25519 ... gitlab-ci-deploy-eneka-staging
+#   restrict,command="/home/jaki/bin/kwp-deploy production" ssh-ed25519 ... gitlab-ci-deploy-eneka
+#
+# Das Image-Tag kommt aus dem SSH-Befehl des CI-Jobs ($SSH_ORIGINAL_COMMAND)
+# und wird streng geprüft: Staging nimmt einen 40-stelligen Commit-Hash oder
+# einen v-Tag, Produktion nur einen v-Tag (vX.Y.Z aus ops/release.sh).
+#
+# Pinnt das Tag als KWP_IMAGE_TAG in der .env des Stacks, zieht die Images,
+# startet neu und wartet, bis die Karte antwortet. Ein späteres
+# `docker compose up -d` im Stack-Ordner reproduziert genau diesen Stand.
+#
+# Quelle: ops/kwp-deploy im Repo. Nach Änderungen auf den Server kopieren.
+set -eu
+
+ENV=${1:-}
+REF=${SSH_ORIGINAL_COMMAND:-${2:-}}
+
+case "$ENV" in
+  staging)
+    DIR=/srv/jaki/stacks/eneka-staging; PORT=5571
+    PATTERN='^([0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+)$' ;;
+  production)
+    DIR=/srv/jaki/stacks/eneka; PORT=5561
+    PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$' ;;
+  *)
+    echo "unbekannte Umgebung: $ENV" >&2; exit 2 ;;
+esac
+
+# Erst Zeichen prüfen (grep arbeitet zeilenweise, ein Zeilenumbruch käme sonst
+# durch und landete als zweite Zeile in der .env), dann das genaue Muster.
+case "$REF" in
+  ''|*[!0-9a-z.]*) echo "$ENV nimmt dieses Tag nicht an" >&2; exit 2 ;;
+esac
+printf '%s' "$REF" | grep -qE "$PATTERN" || { echo "$ENV nimmt dieses Tag nicht an: '$REF'" >&2; exit 2; }
+
+cd "$DIR"
+test -f .env || { echo "keine .env in $DIR" >&2; exit 1; }
+DC="docker --context rootless compose"
+
+# Tag pinnen; KWP_IMAGE (Übergangs-Override beim Einrichten) fällt dabei weg.
+grep -vE '^(KWP_IMAGE_TAG|KWP_IMAGE)=' .env > .env.next || true
+echo "KWP_IMAGE_TAG=$REF" >> .env.next
+cat .env.next > .env && rm .env.next
+
+echo "$ENV -> $REF"
+for try in 1 2 3; do
+  $DC pull --quiet web dashboard && break
+  [ "$try" = 3 ] && exit 1
+  echo "pull fehlgeschlagen, neuer Versuch in 15 s" >&2; sleep 15
+done
+$DC up -d --remove-orphans
+echo "$REF $(date -Iseconds)" > VERSION
+
+for i in $(seq 1 24); do
+  if curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$PORT/"; then
+    $DC ps
+    echo "$ENV läuft mit $REF"
+    exit 0
+  fi
+  sleep 5
+done
+echo "$ENV antwortet nach 2 min nicht:" >&2
+$DC ps >&2
+$DC logs --tail 50 web >&2
+exit 1

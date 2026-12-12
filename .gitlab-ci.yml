@@ -1,33 +1,143 @@
-# Analog zu EnergieZwilling_github/.gitlab-ci.yml: kein docker:dind (Tarulos
-# Runner hat ein festes network_mode, dadurch loest der "docker"-DNS-Alias des
-# dind-Service nicht auf), kein Komodo. Build + Deploy per SSH direkt gegen
-# den bereits laufenden rootless-Docker-Context auf dem Server, mit je einem
-# auf genau den Stack-Ordner beschraenkten Key (forced command in
-# authorized_keys).
+# Staging und Produktion, nach dem Vorbild von scc/allris-gpt (ops/README.md):
+#
+#   MR        -> validate; Knopf "staging:review" baut den Branch und spielt ihn
+#                auf Staging (bis zum nächsten Merge oder Knopfdruck)
+#   master    -> validate, baut :<commit> und spielt es automatisch auf Staging
+#   v1.2.3    -> aus ops/release.sh. Baut NICHT neu: gibt dem Image, das schon
+#                auf Staging lief, den Versionsnamen und spielt es auf Produktion
+#
+# Gebaut wird per Kaniko im Runner (kein docker:dind, das geht auf Tarulos
+# shared-docker-Runner nicht). Ausgerollt wird per SSH: je Umgebung ein Key mit
+# forced command in jakis authorized_keys, der nur ops/kwp-deploy für genau
+# diese Umgebung aufruft und als Argument nur einen Commit-Hash bzw. v-Tag annimmt.
 workflow:
   rules:
-    - if: '$CI_SERVER_HOST == "git.tarulo.de"'
-    - when: never
+    - if: '$CI_SERVER_HOST != "git.tarulo.de"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    # Kein doppelter Branch-Pipeline-Lauf, solange ein MR offen ist
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
 
 stages:
-  - build_and_push
+  - validate
+  - build
   - deploy
 
-.tarulo-ssh-job:
-  image: alpine:latest
-  before_script:
-    - apk add --no-cache openssh-client
+variables:
+  IMAGE: $CI_REGISTRY_IMAGE
 
-build_and_push:
-  stage: build_and_push
-  extends: .tarulo-ssh-job
+validate:
+  stage: validate
+  image: python:3.11-slim
   script:
-    - cp "$TARULO_BUILD_SSH_KEY" /tmp/k && chmod 600 /tmp/k
-    - ssh -i /tmp/k -p 53863 -o StrictHostKeyChecking=accept-new jaki@ssh.tarulo.de true
+    - python -m compileall -q $(ls -d 1_ETL 2_COMPUTE 3_VISUALIZE shared pipeline_dashboard 2>/dev/null)
+    - |
+      if [ -d tests ]; then
+        pip install --quiet -r requirements.txt pytest
+        pytest -q
+      else
+        echo "Noch keine Tests (siehe #3)."
+      fi
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - when: on_success
 
-deploy:
+.kaniko:
+  stage: build
+  retry:
+    max: 2
+    when: script_failure
+  image:
+    name: gcr.io/kaniko-project/executor:debug
+    entrypoint: [""]
+  script:
+    - mkdir -p /kaniko/.docker
+    - AUTH=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_JOB_TOKEN" | base64 | tr -d '\n')
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$AUTH\"}}}" > /kaniko/.docker/config.json
+    - /kaniko/executor
+        --context "$CI_PROJECT_DIR"
+        --dockerfile "$CI_PROJECT_DIR/Dockerfile"
+        --destination "$IMAGE:$CI_COMMIT_SHA"
+        --cache=true --cache-repo "$IMAGE/cache"
+        --snapshot-mode=redo --use-new-run --compressed-caching=false
+
+build:
+  extends: .kaniko
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# Im MR: ein Klick auf "staging:review" baut und deployt den Branch.
+build:review:
+  extends: .kaniko
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: manual
+      allow_failure: true
+
+.ssh-deploy:
   stage: deploy
-  extends: .tarulo-ssh-job
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache openssh-client >/dev/null
   script:
-    - cp "$TARULO_DEPLOY_SSH_KEY" /tmp/k && chmod 600 /tmp/k
-    - ssh -i /tmp/k -p 53863 -o StrictHostKeyChecking=accept-new jaki@ssh.tarulo.de true
+    - test -n "$DEPLOY_KEY" || { echo "SSH-Key-Variable fehlt (siehe ops/README.md)"; exit 1; }
+    # Zeilenumbruch anhängen: `glab variable set < key` speichert den Key ohne
+    # abschließendes Newline, und ssh lehnt ihn dann ab ("error in libcrypto").
+    - (umask 077 && { cat "$DEPLOY_KEY"; echo; } > /tmp/k)
+    - ssh -i /tmp/k -p 53863 -o StrictHostKeyChecking=accept-new jaki@ssh.tarulo.de "$DEPLOY_REF"
+
+deploy:staging:
+  extends: .ssh-deploy
+  needs: [build]
+  resource_group: staging
+  variables:
+    DEPLOY_KEY: $TARULO_STAGING_DEPLOY_SSH_KEY
+    DEPLOY_REF: $CI_COMMIT_SHA
+  environment:
+    name: staging
+    url: https://eneka-staging.jakobfohr.de
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+staging:review:
+  extends: .ssh-deploy
+  needs: [build:review]
+  resource_group: staging
+  variables:
+    DEPLOY_KEY: $TARULO_STAGING_DEPLOY_SSH_KEY
+    DEPLOY_REF: $CI_COMMIT_SHA
+  environment:
+    name: staging
+    url: https://eneka-staging.jakobfohr.de
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+release:image:
+  stage: build
+  image:
+    name: gcr.io/go-containerregistry/crane:debug
+    entrypoint: [""]
+  script:
+    - crane auth login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" -p "$CI_JOB_TOKEN"
+    # Schlägt fehl, wenn master diesen Commit nie gebaut hat:
+    # live geht nur, was vorher auf Staging lief.
+    - crane copy "$IMAGE:$CI_COMMIT_SHA" "$IMAGE:$CI_COMMIT_TAG"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+
+deploy:production:
+  extends: .ssh-deploy
+  needs: [release:image]
+  resource_group: production
+  variables:
+    DEPLOY_KEY: $TARULO_DEPLOY_SSH_KEY
+    DEPLOY_REF: $CI_COMMIT_TAG
+  environment:
+    name: production
+    url: https://eneka.jakobfohr.de
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
