@@ -1,8 +1,6 @@
-# 'image' + 'build' sind beide gesetzt, aber ohne pull_policy (Standard: 'missing') zieht
-# `docker compose up` ohne --build einfach das GHCR-Image, statt lokal zu bauen -- kein
-# Repo-Checkout nötig, diese Datei reicht allein. 'build: .' bleibt für lokale Entwicklung
-# (`docker compose up --build`), wenn man am Dockerfile/Code arbeitet und dafür ohnehin
-# den Checkout hat.
+# Lokale Entwicklung: `docker compose up --build` baut das Image aus diesem Checkout.
+# Staging und Produktion laufen nicht über diese Datei, sondern über ops/ (siehe
+# ops/README.md); deren Images baut die GitLab-CI.
 name: digitalerZwilling_KWP
 
 services:
@@ -17,7 +15,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
+    image: digitalerzwilling_kwp:local
     build: .
     ports:
       - "127.0.0.1:5555:8000"
@@ -45,7 +43,7 @@ services:
   # Image wie 'web' (enthält Dashboard-Code + alle ETL/Compute-Abhängigkeiten), nur
   # anderer Befehl/Port. Siehe pipeline_dashboard/.
   dashboard:
-    image: ghcr.io/jakobfohrmann/digitalerzwilling_kwp:latest
+    image: digitalerzwilling_kwp:local
     build: .
     command: ["python", "pipeline_dashboard/app.py"]
     working_dir: /app
