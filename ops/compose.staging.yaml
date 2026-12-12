@@ -1,0 +1,61 @@
+# Staging: /srv/jaki/stacks/eneka-staging/compose.yaml auf Tarulo.
+# Übernimmt die Volumes der früheren Testinstanz (/home/jaki/eneka-dashboard-test),
+# damit hochgeladene Daten, Rechenergebnisse und Overrides erhalten bleiben.
+# Das Image-Tag setzt ops/kwp-deploy in der .env (KWP_IMAGE_TAG).
+name: eneka-staging
+
+x-app: &app
+  image: ${KWP_IMAGE:-registry.tarulo.de/jaki/digitalerzwilling_kwp}:${KWP_IMAGE_TAG:?KWP_IMAGE_TAG fehlt in .env}
+  restart: unless-stopped
+  depends_on:
+    - db
+  env_file:
+    - path: .env
+      required: true
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: eneka
+      POSTGRES_USER: eneka
+      POSTGRES_PASSWORD: eneka
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  web:
+    <<: *app
+    ports:
+      - "5571:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://eneka:eneka@db:5432/eneka
+      DASHBOARD_URL: https://eneka-dashboard-staging.jakobfohr.de
+    volumes:
+      - overrides:/app/1_ETL/input/overrides
+
+  dashboard:
+    <<: *app
+    command: ["python", "pipeline_dashboard/app.py"]
+    working_dir: /app
+    ports:
+      - "5566:5050"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://eneka:eneka@db:5432/eneka
+      MAP_URL: https://eneka-staging.jakobfohr.de
+    volumes:
+      - etl_input:/app/1_ETL/input
+      - etl_output:/app/1_ETL/output
+      - etl_logs:/app/1_ETL/logs
+      - compute_inputs:/app/2_COMPUTE/computing_inputs
+      - compute_outputs:/app/2_COMPUTE/computing_outputs
+      - overrides:/app/1_ETL/input/overrides
+
+volumes:
+  pgdata: { external: true, name: digitalerzwilling_kwp_pgdata }
+  etl_input: { external: true, name: digitalerzwilling_kwp_etl_input }
+  etl_output: { external: true, name: digitalerzwilling_kwp_etl_output }
+  etl_logs: { external: true, name: digitalerzwilling_kwp_etl_logs }
+  compute_inputs: { external: true, name: digitalerzwilling_kwp_compute_inputs }
+  compute_outputs: { external: true, name: digitalerzwilling_kwp_compute_outputs }
+  overrides: { external: true, name: digitalerzwilling_kwp_overrides }
