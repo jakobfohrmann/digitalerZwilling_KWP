@@ -1,0 +1,68 @@
+# Produktion: /srv/jaki/stacks/eneka/compose.yaml auf Tarulo.
+# Das Image-Tag (vX.Y.Z) setzt ops/kwp-deploy in der .env (KWP_IMAGE_TAG);
+# bis zum ersten Release bleibt es beim bisherigen :latest.
+# ENEKA_DB_PASSWORD steht nur in der .env auf dem Server.
+name: eneka
+
+x-app: &app
+  image: registry.tarulo.de/jaki/digitalerzwilling_kwp:${KWP_IMAGE_TAG:-latest}
+  restart: unless-stopped
+  depends_on:
+    - db
+
+services:
+  db:
+    image: postgis/postgis:16-3.5
+    environment:
+      POSTGRES_DB: eneka
+      POSTGRES_USER: eneka
+      POSTGRES_PASSWORD: ${ENEKA_DB_PASSWORD}
+    volumes:
+      - eneka_pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  web:
+    <<: *app
+    ports:
+      - "5561:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://eneka:${ENEKA_DB_PASSWORD}@db:5432/eneka
+      DASHBOARD_URL: https://eneka-dashboard.jakobfohr.de
+    volumes:
+      - overrides:/app/1_ETL/input/overrides
+
+  dashboard:
+    <<: *app
+    command: ["python", "pipeline_dashboard/app.py"]
+    working_dir: /app
+    ports:
+      - "5574:5050"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://eneka:${ENEKA_DB_PASSWORD}@db:5432/eneka
+      MAP_URL: https://eneka.jakobfohr.de
+    volumes:
+      - etl_input:/app/1_ETL/input
+      - etl_output:/app/1_ETL/output
+      - etl_logs:/app/1_ETL/logs
+      - compute_inputs:/app/2_COMPUTE/computing_inputs
+      - compute_outputs:/app/2_COMPUTE/computing_outputs
+      - overrides:/app/1_ETL/input/overrides
+
+  adminer:
+    image: adminer-patched:5.5.1-php8.4.27
+    restart: unless-stopped
+    ports:
+      - "5562:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on:
+      - db
+
+volumes:
+  eneka_pgdata:
+  etl_input:
+  etl_output:
+  etl_logs:
+  compute_inputs:
+  compute_outputs:
+  overrides:
