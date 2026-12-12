@@ -85,7 +85,9 @@ build:review:
     - apk add --no-cache openssh-client >/dev/null
   script:
     - test -n "$DEPLOY_KEY" || { echo "SSH-Key-Variable fehlt (siehe ops/README.md)"; exit 1; }
-    - cp "$DEPLOY_KEY" /tmp/k && chmod 600 /tmp/k
+    # Zeilenumbruch anhängen: `glab variable set < key` speichert den Key ohne
+    # abschließendes Newline, und ssh lehnt ihn dann ab ("error in libcrypto").
+    - (umask 077 && { cat "$DEPLOY_KEY"; echo; } > /tmp/k)
     - ssh -i /tmp/k -p 53863 -o StrictHostKeyChecking=accept-new jaki@ssh.tarulo.de "$DEPLOY_REF"
 
 deploy:staging:
