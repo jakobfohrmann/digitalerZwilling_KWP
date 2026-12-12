@@ -12,8 +12,15 @@ Die Höhen-Regeln (MFH/GMH/HH) verwenden ``trauf_hoehe_m + dach_hoehe_m`` als Ob
 EFH/RH: Fußabdruckfläche (m²) und ``anzahl_geschosse``.
 
 Eingabe: Standard erste ``*_schritt4.gpkg`` unter ``output/output_step4/``
-Ausgabe: ``output/output_step5/<Basis>_schritt5.gpkg`` sowie dieselbe Datei unter
-``../2_COMPUTE/computing_inputs/`` (Eingabe für die Berechnung).
+Ausgabe: ``output/output_step5/<Basis>_schritt5.gpkg`` -- Schritt 6 (Energieträger)
+liest das direkt weiter und kopiert erst dort nach ``../2_COMPUTE/computing_inputs/``.
+
+Wendet VORAB (vor der Gebäudetyp-Klassifikation) etwaige Geschossanzahl-/
+Bezugsflaeche-Overrides an (siehe shared/overrides.py) -- diese beiden Attribute
+sind Eingaben für determine_gebaeudetyp(), eine Korrektur müsste also schon hier
+greifen, nicht erst in Schritt 7, sonst würde Gebäudetyp aus den unkorrigierten
+Werten berechnet. Baujahr/Gebäudetyp/Energieträger-Overrides bleiben bei Schritt 7
+(die fließen in keine Berechnung HIER ein).
 
 Beispiele:
   python etl_schritt5_gebaeudetyp.py
@@ -25,7 +32,6 @@ from __future__ import annotations
 import argparse
 import glob
 import os
-import shutil
 import sys
 from pathlib import Path
 
@@ -35,7 +41,9 @@ import pandas as pd
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
-COMPUTE_INPUTS_DIR = os.path.join(PROJECT_ROOT, "2_COMPUTE", "computing_inputs")
+
+sys.path.insert(0, PROJECT_ROOT)
+from shared.overrides import apply_overrides  # noqa: E402
 
 # Spalten aus etl_schritt3_hoehe_flaeche_geschosse.py
 COL_TRAUF = "trauf_hoehe_m"
@@ -79,11 +87,6 @@ def _default_output_path(input_path: str) -> str:
     stem = Path(input_path).stem
     base = _base_stem_from_step4(stem)
     return os.path.join(SCRIPT_DIR, "output", "output_step5", f"{base}_schritt5.gpkg")
-
-
-def _compute_inputs_copy_path(out_path: str) -> str:
-    """Gleicher Dateiname wie Schritt-5-Ausgabe, unter 2_COMPUTE/computing_inputs/."""
-    return os.path.join(COMPUTE_INPUTS_DIR, os.path.basename(out_path))
 
 
 def _pick_layer(gpkg_path: str, layer: str | None) -> str | None:
@@ -150,6 +153,11 @@ def determine_gebaeudetyp(row, gdf: gpd.GeoDataFrame, idx) -> float | str:
     trauf_m = _float_or_nan(row.get(COL_TRAUF))
     dach_m = _float_or_nan(row.get(COL_DACH))
     objekthoehe_m = _float_or_nan(row.get(COL_OBJ_HOEHE))
+    if pd.isna(objekthoehe_m):
+        # Kein LOD1 vorhanden (z.B. LOD2-only-Lauf) -- trauf_hoehe_m + dach_hoehe_m ist
+        # ohnehin der Objekthoehen-Proxy, den Schritt 3 fuer MFH/GMH/HH vorsieht (siehe
+        # Docstring oben), nutzt bei LOD2-Quelle auch tatsaechlich LOD2-Werte.
+        objekthoehe_m = trauf_m + dach_m if pd.notna(trauf_m) and pd.notna(dach_m) else float("nan")
     bezugsflaeche_m2 = _float_or_nan(row.get(COL_BEZUGS))
 
     if pd.isna(trauf_m) or pd.isna(anzahl_oberirdische_geschosse):
@@ -247,6 +255,12 @@ def main() -> int:
         )
         return 1
 
+    if "AGS" in gdf.columns and not gdf.empty:
+        ags = str(gdf["AGS"].iloc[0])
+        gdf, n_applied = apply_overrides(gdf, ags, attrs=(COL_ANZAHL_GESCHOSSE, COL_BEZUGS))
+        if n_applied:
+            print(f"Overrides (Geschossanzahl/Bezugsfläche) vorab angewendet: {n_applied}", file=sys.stderr)
+
     gdf = create_gebaeudetyp(gdf)
 
     out_path = args.output or _default_output_path(in_path)
@@ -254,21 +268,10 @@ def main() -> int:
     _ensure_parent_dir(out_path)
     gdf.to_file(out_path, driver="GPKG", layer=layer_out)
 
-    copy_path = _compute_inputs_copy_path(out_path)
-    out_abs = os.path.abspath(out_path)
-    copy_abs = os.path.abspath(copy_path)
-    if os.path.normcase(out_abs) != os.path.normcase(copy_abs):
-        _ensure_parent_dir(copy_path)
-        shutil.copy2(out_path, copy_path)
-
     print(
         f"Gebäudetyp: {len(gdf)} Gebäude | {out_path} (Layer: {layer_out})",
         file=sys.stderr,
     )
-    if os.path.normcase(out_abs) != os.path.normcase(copy_abs):
-        print(f"Kopie für Compute: {copy_path}", file=sys.stderr)
-    else:
-        print(f"Bereits unter Compute-Inputs: {copy_path}", file=sys.stderr)
     return 0
 
 

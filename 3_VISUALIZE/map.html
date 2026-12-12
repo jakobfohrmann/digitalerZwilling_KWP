@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gebäude Visualisierung - Leipzig</title>
+    <title>Energiezwilling für sächsische Kommunen</title>
     
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -239,7 +239,16 @@
         .popup-content tr:last-child td {
             border-bottom: none;
         }
-        
+
+        .ov-input { font-size: 12px; padding: 2px 4px; max-width: 110px; }
+        .ov-save-btn {
+            border: none; background: none; cursor: pointer; opacity: 0.55;
+            font-size: 13px; padding: 0 2px; vertical-align: middle;
+        }
+        .ov-save-btn:hover { opacity: 1; }
+        .ov-save-status { font-size: 11px; color: #6b7684; }
+        .ov-hint { font-size: 11px; color: #6b7684; font-style: italic; font-weight: 400 !important; }
+
         /* Legend positioning - fixed in bottom right corner */
         #legend-container {
             position: fixed;
@@ -382,9 +391,9 @@
 <body>
     <!-- Sidebar -->
     <div id="sidebar">
-        <h1>Web-basierter Prototyp: Approximation des Heizwärmebedarfes</h1>
+        <h1>Energiezwilling für sächsische Kommunen</h1>
         <p style="font-size: 12px; color: #5a8fb8; margin-bottom: 20px;">
-            entwickelt von Jakob Fohrmann
+            <a href="#" id="dashboard-link" target="_blank" data-dashboard-url="{{ dashboard_url }}" style="color: #5a8fb8;">← zurück zum Dashboard</a>
         </p>
         
         <h2>Layer-Auswahl</h2>
@@ -405,6 +414,14 @@
                 <input type="radio" name="layer" value="baualtersklasse" style="margin-right: 8px;">
                 <span>Baualtersklasse</span>
             </label>
+            <label>
+                <input type="radio" name="layer" value="endenergie" style="margin-right: 8px;">
+                <span>Endenergie [kWh/a]</span>
+            </label>
+            <label>
+                <input type="radio" name="layer" value="co2" style="margin-right: 8px;">
+                <span>CO₂-Emission [kg/a]</span>
+            </label>
         </div>
 
         <div id="spez-scenario-selection" class="sanierung-group" style="display: none; margin-top: -8px;">
@@ -416,6 +433,14 @@
                 <option value="sim_klima">Simulation Klima (ga_qH_sim_klima)</option>
             </select>
             <div id="spez-scenario-hint" style="font-size: 11px; color: #7f8c8d; margin-top: 6px;"></div>
+        </div>
+
+        <div id="endenergie-scenario-selection" class="sanierung-group" style="display: none; margin-top: -8px;">
+            <label class="sanierung-label" for="endenergie-scenario-select">Szenario (Endenergie/CO₂)</label>
+            <select id="endenergie-scenario-select" class="sanierung-select">
+                <option value="unsaniert">Unsaniert</option>
+                <option value="saniert">Saniert</option>
+            </select>
         </div>
         
         <h2>Statistik</h2>
@@ -435,6 +460,14 @@
             <div class="stat-box">
                 <div class="stat-label">Ø spez. Bedarf</div>
                 <div class="stat-value large" id="stat-spez-waermebedarf">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">Endenergie (Σ)</div>
+                <div class="stat-value large" id="stat-endenergie">-</div>
+            </div>
+            <div class="stat-box">
+                <div class="stat-label">CO₂ (Σ)</div>
+                <div class="stat-value large" id="stat-co2">-</div>
             </div>
         </div>
 
@@ -565,6 +598,21 @@
         let currentLayer = null;
         let selectedDataFile = null;
         let activeSpezScenario = 'unsaniert';
+        let activeEndenergieScenario = 'unsaniert';
+
+        // Stundenlast-Popup-Zustand: Winter/Sommer-Toggle rendert aus bereits geladenen
+        // Daten neu (kein erneuter Server-Request) -- siehe toggleStundenlastSeason().
+        let currentPopupInstance = null;
+        let currentBuildingData = null;
+        let currentStundenlastSeason = 'winter';
+        let overrideOptions = { gebaeudetyp_options: [], energietraeger_options: [] };
+
+        function loadOverrideOptions() {
+            return fetch('/api/building-override-options')
+                .then(r => r.json())
+                .then(data => { if (!data.error) overrideOptions = data; })
+                .catch(() => {});
+        }
         
         // Style-Funktion basierend auf Layer-Typ
         function getStyle(feature, layerType) {
@@ -584,7 +632,7 @@
             
             // Lade detaillierte Gebäudeinformationen beim Klick
             layer.on('click', function(e) {
-                const buildingId = props.lod1_gml_id || props.identifikator || props.id || props.fid;
+                const buildingId = props.OI || props.lod1_gml_id || props.identifikator || props.id || props.fid;
                 if (buildingId) {
                     loadBuildingDetails(buildingId, e.latlng);
                 } else {
@@ -595,7 +643,7 @@
         
         // Lade Gebäude-Details von API
         function loadBuildingDetails(buildingId, latlng) {
-            const params = new URLSearchParams({ spez_scenario: activeSpezScenario });
+            const params = new URLSearchParams({ spez_scenario: activeSpezScenario, stundenlast_szenario: activeEndenergieScenario });
             fetch(`/api/building/${buildingId}?${params.toString()}`)
                 .then(response => response.json())
                 .then(data => {
@@ -615,6 +663,11 @@
         function updateSpezScenarioVisibility() {
             const wrapper = document.getElementById('spez-scenario-selection');
             wrapper.style.display = activeLayerType === 'spez_waermebedarf' ? 'block' : 'none';
+        }
+
+        function updateEndenergieScenarioVisibility() {
+            const wrapper = document.getElementById('endenergie-scenario-selection');
+            wrapper.style.display = (activeLayerType === 'endenergie' || activeLayerType === 'co2') ? 'block' : 'none';
         }
 
         function refreshSpezScenarioOptions() {
@@ -662,41 +715,180 @@
         }
         
         // Zeige Popup mit Gebäudeinformationen
-        function showPopup(buildingData, latlng) {
-            let content = '<div class="popup-content"><h3>Gebäude</h3><table>';
-            
-            if (buildingData) {
-                if (buildingData.baujahr !== null && buildingData.baujahr !== undefined) {
-                    content += `<tr><td><strong>Baujahr:</strong></td><td>${buildingData.baujahr}</td></tr>`;
-                }
-                if (buildingData.gebaeudetyp) {
-                    content += `<tr><td><strong>Gebäudetyp:</strong></td><td>${buildingData.gebaeudetyp}</td></tr>`;
-                }
-                if (buildingData.bezugsflaeche !== null && buildingData.bezugsflaeche !== undefined) {
-                    content += `<tr><td><strong>Bezugsfläche:</strong></td><td>${buildingData.bezugsflaeche.toFixed(0)} m²</td></tr>`;
-                }
-                if (buildingData.geschossanzahl !== null && buildingData.geschossanzahl !== undefined) {
-                    content += `<tr><td><strong>Geschossanzahl:</strong></td><td>${buildingData.geschossanzahl}</td></tr>`;
-                }
-                if (buildingData.spez_waermebedarf_unsaniert !== null && buildingData.spez_waermebedarf_unsaniert !== undefined) {
-                    content += `<tr style="background: #f8f9fa;"><td><strong>Spez. Wärmebedarf (unsaniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_unsaniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
-                }
-                if (buildingData.spez_waermebedarf_saniert !== null && buildingData.spez_waermebedarf_saniert !== undefined) {
-                    content += `<tr style="background: #ecf0f1;"><td><strong>Spez. Wärmebedarf (saniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_saniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
-                }
-                if (buildingData.baualtersklasse) {
-                    content += `<tr><td><strong>Baualtersklasse:</strong></td><td>${buildingData.baualtersklasse}</td></tr>`;
-                }
+        // Editierbare Zeile: Feld ist IMMER ein Input/Select (kein separater "Edit-Modus",
+        // der die Popup-DOM nach dem Öffnen nochmal umbaut -- genau das hat Leafs internes
+        // Positions-/Größen-Tracking für die offene Popup destabilisiert, siehe saveOverrideField).
+        function editableRow(buildingId, attr, label, rawValue, type, options) {
+            const safeRaw = (rawValue === null || rawValue === undefined) ? '' : String(rawValue);
+            const fieldId = `ov-${attr}-${Math.random().toString(36).slice(2, 8)}`;
+            let inputHtml;
+            if (type === 'select') {
+                inputHtml = `<select class="ov-input" id="${fieldId}">` +
+                    (options || []).map(o => `<option value="${o}" ${o === safeRaw ? 'selected' : ''}>${o}</option>`).join('') +
+                    `</select>`;
             } else {
-                content += '<tr><td colspan="2">Keine Details verfügbar</td></tr>';
+                inputHtml = `<input class="ov-input" id="${fieldId}" type="number" value="${safeRaw}" step="1">`;
             }
-            
-            content += '</table></div>';
-            
-            L.popup()
+            return `<tr data-attr="${attr}">
+                <td><strong>${label}:</strong></td>
+                <td>
+                    ${inputHtml}
+                    <button type="button" class="ov-save-btn" title="Speichern"
+                        onclick="saveOverrideField('${fieldId}', '${buildingId}', '${attr}')">✓</button>
+                    <span class="ov-save-status" id="${fieldId}-status"></span>
+                </td>
+            </tr>`;
+        }
+
+        function saveOverrideField(fieldId, buildingId, attr) {
+            const input = document.getElementById(fieldId);
+            const statusEl = document.getElementById(`${fieldId}-status`);
+            const neuerWert = input.value;
+            statusEl.textContent = ' …speichert';
+            statusEl.style.color = '#6b7684';
+
+            fetch(`/api/building/${buildingId}/override`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ attribut: attr, neuer_wert: neuerWert }),
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        statusEl.textContent = ' ⚠ ' + data.error;
+                        statusEl.style.color = '#c0392b';
+                        return;
+                    }
+                    statusEl.textContent = ' ✓ gespeichert';
+                    statusEl.style.color = '#1f8a4c';
+                    // Popup NICHT in-place mutieren (destabilisiert Leaflets Positions-/
+                    // Größentracking, siehe oben) -- stattdessen schließen und mit den
+                    // frischen Serverdaten komplett neu aufbauen (z.B. damit eine ggf.
+                    // abgeleitete Baualtersklasse nach einer Baujahr-Korrektur konsistent
+                    // bleibt). Kurze Verzögerung, damit "gespeichert" sichtbar aufblitzt.
+                    setTimeout(() => {
+                        map.closePopup();
+                        loadBuildingDetails(buildingId, map._lastClickLatLng);
+                    }, 400);
+                })
+                .catch(e => {
+                    statusEl.textContent = ' ⚠ Fehler: ' + e;
+                    statusEl.style.color = '#c0392b';
+                });
+        }
+
+        function showPopup(buildingData, latlng) {
+            map._lastClickLatLng = latlng;
+            currentBuildingData = buildingData;
+            currentStundenlastSeason = 'winter';
+            currentPopupInstance = L.popup({ maxWidth: 360 })
                 .setLatLng(latlng)
-                .setContent(content)
+                .setContent(buildPopupContent(buildingData))
                 .openOn(map);
+        }
+
+        // Stundenlast: physikalisch plausible Verteilung des bekannten Jahres-
+        // Endenergiebedarfs auf 8760 Stundenwerte (Heizgradstunden-Modell, vendored von
+        // EnergyMap Berlin/UdK Berlin, siehe 2_COMPUTE/heat_load_profile/). Kälteste/
+        // wärmste Woche des Referenzjahres, Heizung + Warmwasser gestapelt.
+        function buildStundenlastSection(stundenlast) {
+            const season = stundenlast[currentStundenlastSeason];
+            const chart = buildStundenlastSVG(season.heizung, season.warmwasser, stundenlast.peak_kw);
+            const seasonLabel = currentStundenlastSeason === 'winter' ? 'Kälteste Woche' : 'Wärmste Woche';
+            return `
+                <div style="margin-top:4px;padding-top:8px;border-top:1px solid #ecf0f1">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                        <strong style="font-size:12px">Stundenlast -- ${seasonLabel} (${season.start})</strong>
+                        <button type="button" class="ov-save-btn" style="opacity:0.8"
+                            onclick="toggleStundenlastSeason()">⇄ ${currentStundenlastSeason === 'winter' ? 'Sommer' : 'Winter'}</button>
+                    </div>
+                    ${chart}
+                    <div style="font-size:11px;color:#6b7684;margin-top:2px">
+                        Spitzenlast ${stundenlast.peak_kw} kW · thermische Masse: ${stundenlast.thermal_capacity}
+                    </div>
+                </div>
+            `;
+        }
+
+        function buildStundenlastSVG(heizung, warmwasser, peakKw) {
+            const w = 320, h = 80;
+            const n = heizung.length;
+            const scaleY = (v) => h - (peakKw > 0 ? (v / peakKw) * h : 0);
+            const scaleX = (i) => (i / (n - 1)) * w;
+
+            const heizungTop = heizung.map((v, i) => `${scaleX(i)},${scaleY(v)}`).join(' ');
+            const totalTop = heizung.map((v, i) => `${scaleX(i)},${scaleY(v + warmwasser[i])}`).join(' ');
+            const heizungArea = `0,${h} ${heizungTop} ${w},${h}`;
+            const totalArea = `0,${h} ${totalTop} ${w},${h}`;
+
+            return `
+                <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" style="display:block;background:#fafbfc;border-radius:4px">
+                    <polygon points="${totalArea}" fill="#f5b041" opacity="0.85"></polygon>
+                    <polygon points="${heizungArea}" fill="#2f5f82"></polygon>
+                </svg>
+                <div style="font-size:10px;color:#6b7684">
+                    <span style="color:#2f5f82">■</span> Heizung &nbsp;
+                    <span style="color:#f5b041">■</span> Warmwasser
+                </div>
+            `;
+        }
+
+        function toggleStundenlastSeason() {
+            if (!currentPopupInstance || !currentBuildingData || !currentBuildingData.stundenlast) return;
+            currentStundenlastSeason = currentStundenlastSeason === 'winter' ? 'summer' : 'winter';
+            // setContent() ist Leaflets eigene, oeffentliche API zum Aktualisieren einer
+            // bereits offenen Popup -- anders als direktes innerHTML-Mutieren eines
+            // Sub-Elements (siehe fruehere Instabilitaet bei den Override-Feldern) hält
+            // Leaflet hier Position/Groesse selbst konsistent.
+            currentPopupInstance.setContent(buildPopupContent(currentBuildingData));
+        }
+
+        function buildPopupContent(buildingData) {
+            // Baut denselben Inhalt wie showPopup(), aber als reine String-Funktion ohne
+            // Popup-Erzeugung -- fuer den Season-Toggle, der nur setContent() aufruft.
+            let content = '<div class="popup-content"><h3>Gebäude</h3><table>';
+            if (!buildingData) {
+                content += '<tr><td colspan="2">Keine Details verfügbar</td></tr></table></div>';
+                return content;
+            }
+            const id = buildingData.id;
+            const bezugsflaecheRaw = (buildingData.bezugsflaeche !== null && buildingData.bezugsflaeche !== undefined)
+                ? Math.round(buildingData.bezugsflaeche) : null;
+            content += editableRow(id, 'baujahr', 'Baujahr', buildingData.baujahr, 'number');
+            content += editableRow(id, 'gebaeudetyp', 'Gebäudetyp', buildingData.gebaeudetyp, 'select', overrideOptions.gebaeudetyp_options);
+            content += editableRow(id, 'bezugsflaeche', 'Bezugsfläche (m²)', bezugsflaecheRaw, 'number');
+            content += editableRow(id, 'anzahl_geschosse', 'Geschossanzahl', buildingData.geschossanzahl, 'number');
+            content += editableRow(id, 'energietraeger', 'Energieträger', buildingData.energietraeger, 'select', overrideOptions.energietraeger_options);
+            if (buildingData.spez_waermebedarf_unsaniert !== null && buildingData.spez_waermebedarf_unsaniert !== undefined) {
+                content += `<tr style="background: #f8f9fa;"><td><strong>Spez. Wärmebedarf (unsaniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_unsaniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
+            }
+            if (buildingData.spez_waermebedarf_saniert !== null && buildingData.spez_waermebedarf_saniert !== undefined) {
+                content += `<tr style="background: #ecf0f1;"><td><strong>Spez. Wärmebedarf (saniert):</strong></td><td><strong>${buildingData.spez_waermebedarf_saniert.toFixed(1)} kWh/m²a</strong></td></tr>`;
+            }
+            if (buildingData.baualtersklasse) {
+                content += `<tr><td><strong>Baualtersklasse:</strong></td><td>${buildingData.baualtersklasse}</td></tr>`;
+            }
+            if (buildingData.endenergie_kwh_unsaniert !== null && buildingData.endenergie_kwh_unsaniert !== undefined) {
+                content += `<tr><td><strong>Endenergie (unsaniert):</strong></td><td>${buildingData.endenergie_kwh_unsaniert.toFixed(0)} kWh/a</td></tr>`;
+            }
+            if (buildingData.endenergie_kwh_saniert !== null && buildingData.endenergie_kwh_saniert !== undefined) {
+                content += `<tr><td><strong>Endenergie (saniert):</strong></td><td>${buildingData.endenergie_kwh_saniert.toFixed(0)} kWh/a</td></tr>`;
+            }
+            if (buildingData.co2_kg_unsaniert !== null && buildingData.co2_kg_unsaniert !== undefined) {
+                content += `<tr><td><strong>CO₂ (unsaniert):</strong></td><td>${buildingData.co2_kg_unsaniert.toFixed(0)} kg/a</td></tr>`;
+            }
+            if (buildingData.co2_kg_saniert !== null && buildingData.co2_kg_saniert !== undefined) {
+                content += `<tr><td><strong>CO₂ (saniert):</strong></td><td>${buildingData.co2_kg_saniert.toFixed(0)} kg/a</td></tr>`;
+            }
+            if (buildingData.erzeuger_code) {
+                content += `<tr><td><strong>Erzeuger-Code:</strong></td><td>${buildingData.erzeuger_code}</td></tr>`;
+            }
+            content += `<tr><td colspan="2" class="ov-hint">Wert ändern + ✓ -- fließt beim nächsten Gemeinde-Lauf dauerhaft ein.</td></tr>`;
+            if (buildingData.stundenlast) {
+                content += `<tr><td colspan="2">${buildStundenlastSection(buildingData.stundenlast)}</td></tr>`;
+            }
+            content += '</table></div>';
+            return content;
         }
         
         // Lade Layer von API
@@ -707,6 +899,9 @@
             let apiUrl = `/api/layer/${layerType}`;
             if (layerType === 'spez_waermebedarf') {
                 const params = new URLSearchParams({ spez_scenario: activeSpezScenario });
+                apiUrl = `${apiUrl}?${params.toString()}`;
+            } else if (layerType === 'endenergie' || layerType === 'co2') {
+                const params = new URLSearchParams({ endenergie_scenario: activeEndenergieScenario });
                 apiUrl = `${apiUrl}?${params.toString()}`;
             }
 
@@ -976,24 +1171,66 @@
                         legendContainer.innerHTML = legendHTML;
                     });
                 return; // Wird asynchron aktualisiert
+            } else if (layerType === 'endenergie') {
+                legendHTML = '<h4 style="margin: 0 0 10px 0; color: #2c3e50;">Endenergie [kWh/a]</h4>';
+                legendHTML += '<p style="font-size: 11px; color: #7f8c8d; margin-bottom: 10px;">Jährlicher Endenergiebedarf (Heizung + Warmwasser) nach DIN V 4701-10, inkl. Anlagenverlusten.</p>';
+                const classes = [
+                    { label: '< 50.000 kWh/a', desc: 'Sehr niedrig' },
+                    { label: '50.000 - 80.000 kWh/a', desc: 'Niedrig' },
+                    { label: '80.000 - 120.000 kWh/a', desc: 'Mittel' },
+                    { label: '120.000 - 150.000 kWh/a', desc: 'Mittel-Hoch' },
+                    { label: '150.000 - 200.000 kWh/a', desc: 'Hoch' },
+                    { label: '> 200.000 kWh/a', desc: 'Sehr hoch' },
+                ];
+                const colors = ['#2ecc71', '#52be80', '#f1c40f', '#f39c12', '#e67e22', '#e74c3c'];
+                classes.forEach((cls, i) => {
+                    legendHTML += `<div class="legend-item"><span class="legend-color" style="background: ${colors[i]};"></span><span style="color: #2c3e50;">${cls.label}</span><br><span style="font-size: 10px; color: #7f8c8d; margin-left: 28px;">${cls.desc}</span></div>`;
+                });
+                legendContainer.innerHTML = legendHTML;
+            } else if (layerType === 'co2') {
+                legendHTML = '<h4 style="margin: 0 0 10px 0; color: #2c3e50;">CO₂-Emission [kg/a]</h4>';
+                legendHTML += '<p style="font-size: 11px; color: #7f8c8d; margin-bottom: 10px;">Jährliche CO₂-Emission aus dem gewählten Energieträger (GEG Anlage 9).</p>';
+                const co2Classes = [
+                    { label: '< 1.000 kg/a', color: '#1a9850' },
+                    { label: '1.000 - 3.000 kg/a', color: '#a6d96a' },
+                    { label: '3.000 - 6.000 kg/a', color: '#fdae61' },
+                    { label: '6.000 - 10.000 kg/a', color: '#f46d43' },
+                    { label: '10.000 - 15.000 kg/a', color: '#d73027' },
+                    { label: '> 15.000 kg/a', color: '#a50026' },
+                ];
+                co2Classes.forEach(cls => {
+                    legendHTML += `<div class="legend-item"><span class="legend-color" style="background: ${cls.color};"></span><span style="color: #2c3e50;">${cls.label}</span></div>`;
+                });
+                legendContainer.innerHTML = legendHTML;
             }
-            
+
             legendContainer.innerHTML = legendHTML;
         }
         
         // Layer-Auswahl über Radio-Buttons in der Sidebar
         let activeLayerType = 'spez_waermebedarf'; // Standard-Layer
         updateSpezScenarioVisibility();
-        
+        updateEndenergieScenarioVisibility();
+
         // Event-Handler für Radio-Button-Auswahl
         document.querySelectorAll('#layer-selection input[type="radio"]').forEach(radio => {
             radio.addEventListener('change', function() {
                 if (this.checked) {
                     activeLayerType = this.value;
                     updateSpezScenarioVisibility();
+                    updateEndenergieScenarioVisibility();
                     loadLayer(activeLayerType);
+                    loadStats();
                 }
             });
+        });
+
+        document.getElementById('endenergie-scenario-select').addEventListener('change', function() {
+            activeEndenergieScenario = this.value;
+            if (activeLayerType === 'endenergie' || activeLayerType === 'co2') {
+                loadLayer(activeLayerType);
+            }
+            loadStats();
         });
         
         // Lade automatisch den spez. Wärmebedarf-Layer beim Start
@@ -1015,17 +1252,21 @@
         
         // Lade Statistiken
         function loadStats() {
-            const params = new URLSearchParams({ spez_scenario: activeSpezScenario });
+            const params = new URLSearchParams({ spez_scenario: activeSpezScenario, endenergie_scenario: activeEndenergieScenario });
             fetch(`/api/stats?${params.toString()}`)
                 .then(response => response.json())
                 .then(stats => {
                     document.getElementById('stat-buildings').textContent = stats.total_buildings || '-';
-                    document.getElementById('stat-area').textContent = 
+                    document.getElementById('stat-area').textContent =
                         stats.total_area ? (stats.total_area / 1000).toFixed(1) + ' Tm²' : '-';
-                    document.getElementById('stat-waermebedarf').textContent = 
+                    document.getElementById('stat-waermebedarf').textContent =
                         stats.waermebedarf_total ? (stats.waermebedarf_total / 1000).toFixed(0) + ' MWh/a' : '-';
-                    document.getElementById('stat-spez-waermebedarf').textContent = 
+                    document.getElementById('stat-spez-waermebedarf').textContent =
                         stats.spez_waermebedarf_mean ? stats.spez_waermebedarf_mean.toFixed(1) + ' kWh/m²a' : '-';
+                    document.getElementById('stat-endenergie').textContent =
+                        stats.endenergie_total ? (stats.endenergie_total / 1000).toFixed(0) + ' MWh/a' : '-';
+                    document.getElementById('stat-co2').textContent =
+                        stats.co2_total ? (stats.co2_total / 1000).toFixed(1) + ' t/a' : '-';
                 })
                 .catch(error => console.error('Fehler beim Laden der Statistiken:', error));
         }
@@ -1421,6 +1662,16 @@
             });
         });
         loadKlimaOptions();
+        loadOverrideOptions();
+
+        // Spiegelbildlich zum "Karte öffnen"-Link im Dashboard (pipeline_dashboard/
+        // templates/dashboard.html): DASHBOARD_URL als Server-Override (siehe
+        // buildings.py /), sonst Rateversuch "gleicher Host, Port 5050".
+        (function () {
+            const link = document.getElementById('dashboard-link');
+            const override = link.dataset.dashboardUrl;
+            link.href = override || `${location.protocol}//${location.hostname}:5050/`;
+        })();
     </script>
 </body>
 </html>

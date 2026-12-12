@@ -285,15 +285,21 @@ def main() -> int:
         return 1
 
     gdf = gpd.read_file(in_path, layer=layer_in)
-    for req in (COL_H, COL_DN):
-        if req not in gdf.columns:
-            print(
-                f"Erwartete Spalte {req!r} fehlt. Vorhanden: {list(gdf.columns)}",
-                file=sys.stderr,
-            )
-            return 1
-
     has_lod2 = COL_LOD2_TRAUF in gdf.columns
+
+    missing_lod1 = [c for c in (COL_H, COL_RT, COL_DN) if c not in gdf.columns]
+    if missing_lod1 and not has_lod2:
+        print(
+            f"Erwartete Spalte {missing_lod1[0]!r} fehlt (weder LOD1- noch LOD2-Höhenquelle "
+            f"vorhanden). Vorhanden: {list(gdf.columns)}",
+            file=sys.stderr,
+        )
+        return 1
+    for c in missing_lod1:
+        # Schritt 1 ohne --lod1 erzeugt diese Spalten gar nicht erst (statt sie mit NaN zu
+        # befuellen) -- hier nachtraeglich als NaN ergaenzen, damit die Zeilenlogik unten
+        # (die ohnehin NaN-sicher auf LOD2 zurueckfaellt) unveraendert funktioniert.
+        gdf[c] = float("nan")
 
     dach_list: list[float | None] = []
     trauf_list: list[float | None] = []
