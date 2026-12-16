@@ -1,3 +1,9 @@
+> **Archiv: Stand der Bachelorarbeit**
+>
+> Dieser Branch enthält genau den Code, der in der Bachelorarbeit *„Entwicklung eines Modells zur gebäudescharfen Approximierung und Simulation des städtischen Heizwärmebedarfs“* (Universität Leipzig, Lehrstuhl für Energiemanagement und Nachhaltigkeit, Abgabe 29.06.2026) beschrieben ist – markiert als Tag/Release [`bachelorarbeit-2026`](https://github.com/jakobfohrmann/digitalerZwilling_KWP/releases/tag/bachelorarbeit-2026).
+>
+> Das Repository ist archiviert und wird hier nicht weiterentwickelt. Der Branch `master` zeigt den letzten öffentlichen Zwischenstand (Dezember 2026) nach der Arbeit; die aktive Weiterentwicklung findet in einem nicht öffentlichen Repository statt.
+
 # Digitaler Zwilling – Wärmebedarfsmodellierung
 
 Dieses Tool berechnet den Heizwärmebedarf von Wohngebäuden auf Basis von Geodaten und stellt die Ergebnisse interaktiv im Browser dar. Klimaszenarien und Sanierungsannahmen können direkt in der Oberfläche simuliert werden.
